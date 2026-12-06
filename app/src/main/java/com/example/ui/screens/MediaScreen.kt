@@ -50,13 +50,22 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Quickreply
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -146,11 +155,17 @@ fun MediaScreen(
     onRetryTransfer: (String) -> Unit = {},
     onClearCompletedTransfers: () -> Unit = {},
     onBatchDownload: (List<CloudFile>) -> Unit = {},
+    onBatchShareLink: (List<CloudFile>) -> Unit = {},
     onBatchShare: (List<CloudFile>) -> Unit = {},
     onBatchSendToChat: (List<CloudFile>) -> Unit = {},
     onBatchMove: (List<CloudFile>) -> Unit = {},
+    onBatchCopy: (List<CloudFile>) -> Unit = {},
     onBatchToggleFavourite: (List<CloudFile>, Boolean) -> Unit = { _, _ -> },
+    onBatchToggleOffline: (List<CloudFile>, Boolean) -> Unit = { _, _ -> },
     onBatchLabel: (List<CloudFile>) -> Unit = {},
+    onBatchAddToAlbum: (List<CloudFile>) -> Unit = {},
+    onBatchHideProOnly: () -> Unit = {},
+    onBatchTrash: (List<CloudFile>) -> Unit = {},
     onSelectionModeChange: (Boolean) -> Unit = {},
     onOverlayScreenChange: (Boolean) -> Unit = {}
 ) {
@@ -1311,14 +1326,26 @@ fun MediaScreen(
 
     if (showMultiMoreSheet && selectedFiles.isNotEmpty()) {
         val allFavourite = selectedFiles.all { it.isFavourite }
+        val allOffline = selectedFiles.all { it.isOffline }
+        val allVideoOrAudio = selectedFiles.all { it.category == "video" || it.category == "audio" }
         ModalBottomSheet(
             onDismissRequest = { showMultiMoreSheet = false },
             containerColor = KadamSurface
         ) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp)
+            ) {
                 MultiSelectSheetRow(Icons.Outlined.FileDownload, "Download") {
                     showMultiMoreSheet = false
                     onBatchDownload(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(Icons.Outlined.Link, "Share link") {
+                    showMultiMoreSheet = false
+                    onBatchShareLink(selectedFiles)
                     exitSelection()
                 }
                 MultiSelectSheetRow(Icons.Outlined.Quickreply, "Send to chat") {
@@ -1331,14 +1358,10 @@ fun MediaScreen(
                     onBatchShare(selectedFiles)
                     exitSelection()
                 }
-                MultiSelectSheetRow(Icons.Filled.OpenWith, "Move") {
-                    showMultiMoreSheet = false
-                    onBatchMove(selectedFiles)
-                    exitSelection()
-                }
                 MultiSelectSheetRow(
                     icon = if (allFavourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    label = if (allFavourite) "Remove from Favourites" else "Favourite"
+                    label = if (allFavourite) "Remove from Favourites" else "Favourite",
+                    tint = if (allFavourite) KadamRed else KadamTextPrimary
                 ) {
                     showMultiMoreSheet = false
                     onBatchToggleFavourite(selectedFiles, !allFavourite)
@@ -1347,6 +1370,50 @@ fun MediaScreen(
                 MultiSelectSheetRow(Icons.AutoMirrored.Outlined.Label, "Label") {
                     showMultiMoreSheet = false
                     onBatchLabel(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(
+                    icon = if (allOffline) Icons.Filled.CloudDone else Icons.Outlined.CloudDownload,
+                    label = if (allOffline) "Remove offline copy" else "Copy to offline",
+                    tint = if (allOffline) KadamStorageGreen else KadamTextPrimary
+                ) {
+                    showMultiMoreSheet = false
+                    onBatchToggleOffline(selectedFiles, !allOffline)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(
+                    icon = Icons.Outlined.VisibilityOff,
+                    label = "Hide",
+                    trailingIcon = Icons.Outlined.HelpOutline
+                ) {
+                    showMultiMoreSheet = false
+                    onBatchHideProOnly()
+                }
+                MultiSelectSheetRow(
+                    icon = Icons.Outlined.AddPhotoAlternate,
+                    label = if (allVideoOrAudio) "Add to playlist" else "Add to album"
+                ) {
+                    showMultiMoreSheet = false
+                    onBatchAddToAlbum(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(Icons.Filled.OpenWith, "Move") {
+                    showMultiMoreSheet = false
+                    onBatchMove(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(Icons.Outlined.ContentCopy, "Copy") {
+                    showMultiMoreSheet = false
+                    onBatchCopy(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(
+                    icon = Icons.Outlined.Delete,
+                    label = "Move to Rubbish bin",
+                    tint = KadamRed
+                ) {
+                    showMultiMoreSheet = false
+                    onBatchTrash(selectedFiles)
                     exitSelection()
                 }
             }
@@ -1745,18 +1812,33 @@ private fun MultiSelectSheetRow(
     icon: ImageVector,
     label: String,
     tint: Color = KadamTextPrimary,
+    trailingIcon: ImageVector? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .testTag("multi_sheet_${label.lowercase().replace(' ', '_')}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
         Spacer(modifier = Modifier.width(18.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = tint,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = KadamTextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 

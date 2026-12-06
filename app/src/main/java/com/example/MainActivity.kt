@@ -254,11 +254,11 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     var renameTargetFile by remember { mutableStateOf<CloudFile?>(null) }
     var renameTargetFolder by remember { mutableStateOf<CloudFolder?>(null) }
     var moveTargetFiles by remember { mutableStateOf<List<CloudFile>>(emptyList()) }
-    var copyTargetFile by remember { mutableStateOf<CloudFile?>(null) }
+    var copyTargetFiles by remember { mutableStateOf<List<CloudFile>>(emptyList()) }
     var labelTargetFiles by remember { mutableStateOf<List<CloudFile>>(emptyList()) }
     var sendToChatFiles by remember { mutableStateOf<List<CloudFile>>(emptyList()) }
     var showHideProDialog by remember { mutableStateOf(false) }
-    var addToAlbumFile by remember { mutableStateOf<CloudFile?>(null) }
+    var addToAlbumFiles by remember { mutableStateOf<List<CloudFile>>(emptyList()) }
     var infoTargetFile by remember { mutableStateOf<CloudFile?>(null) }
     var generatedShareLink by remember { mutableStateOf<SharedLink?>(null) }
 
@@ -741,6 +741,18 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         onRetryTransfer = vm::retryTransfer,
                         onClearCompletedTransfers = vm::clearCompletedTransfers,
                         onBatchDownload = vm::downloadFilesBatch,
+                        onBatchShareLink = { files ->
+                            if (files.size == 1) {
+                                vm.shareFile(files.first()) { generatedShareLink = it }
+                            } else {
+                                vm.shareMultipleFiles(files) { links ->
+                                    generatedShareLink = links.first().copy(
+                                        itemName = "${links.size} Kadam Cloud items",
+                                        signedUrl = links.joinToString("\n") { "${it.itemName}: ${it.signedUrl}" }
+                                    )
+                                }
+                            }
+                        },
                         onBatchShare = { files ->
                             vm.shareMultipleFiles(files) { links ->
                                 val title = if (links.size == 1) links.first().itemName else "${links.size} Kadam Cloud items"
@@ -750,8 +762,13 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         },
                         onBatchSendToChat = { files -> sendToChatFiles = files },
                         onBatchMove = { files -> moveTargetFiles = files },
+                        onBatchCopy = { files -> copyTargetFiles = files },
                         onBatchToggleFavourite = vm::setFilesFavourite,
+                        onBatchToggleOffline = vm::setFilesOffline,
                         onBatchLabel = { files -> labelTargetFiles = files },
+                        onBatchAddToAlbum = { files -> addToAlbumFiles = files },
+                        onBatchHideProOnly = { showHideProDialog = true },
+                        onBatchTrash = vm::trashFiles,
                         onSelectionModeChange = { isMediaSelectionMode = it },
                         onOverlayScreenChange = { isMediaOverlayOpen = it }
                     )
@@ -863,7 +880,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             onInfo = { infoTargetFile = file },
             onToggleFavourite = { vm.toggleFileFavourite(file) },
             onLabel = { labelTargetFiles = listOf(file) },
-            onAddToAlbumOrPlaylist = { addToAlbumFile = file },
+            onAddToAlbumOrPlaylist = { addToAlbumFiles = listOf(file) },
             onOpenWith = {
                 vm.resolveOpenWithTarget(file) { local, signed ->
                     launchOpenExternal(file, local, signed)
@@ -883,7 +900,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             onRename = { renameTargetFile = file },
             onHideProOnly = { showHideProDialog = true },
             onMove = { moveTargetFiles = listOf(file) },
-            onCopy = { copyTargetFile = file },
+            onCopy = { copyTargetFiles = listOf(file) },
             onTrash = { vm.trashFile(file) }
         )
     }
@@ -948,14 +965,19 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
         )
     }
 
-    copyTargetFile?.let { file ->
+    if (copyTargetFiles.isNotEmpty()) {
         MoveToFolderModal(
-            title = "Copy to folder",
+            title = if (copyTargetFiles.size == 1) "Copy to folder" else "Copy ${copyTargetFiles.size} items",
             folders = uiState.activeFolders,
-            onDismiss = { copyTargetFile = null },
+            onDismiss = { copyTargetFiles = emptyList() },
             onSelectFolder = { targetId ->
-                copyTargetFile = null
-                vm.copyFile(file, targetId)
+                val files = copyTargetFiles
+                copyTargetFiles = emptyList()
+                if (files.size == 1) {
+                    vm.copyFile(files.first(), targetId)
+                } else {
+                    vm.copyFiles(files, targetId)
+                }
             }
         )
     }
@@ -997,19 +1019,29 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
         )
     }
 
-    addToAlbumFile?.let { file ->
-        val kind = if (file.category == "video" || file.category == "audio") "playlist" else "album"
+    if (addToAlbumFiles.isNotEmpty()) {
+        val kind = if (addToAlbumFiles.all { it.category == "video" || it.category == "audio" }) "playlist" else "album"
         AddToAlbumModal(
             albums = uiState.albums,
             preferredKind = kind,
-            onDismiss = { addToAlbumFile = null },
+            onDismiss = { addToAlbumFiles = emptyList() },
             onSelectAlbum = { album ->
-                addToAlbumFile = null
-                vm.addFileToAlbum(album.id, file.id)
+                val files = addToAlbumFiles
+                addToAlbumFiles = emptyList()
+                if (files.size == 1) {
+                    vm.addFileToAlbum(album.id, files.first().id)
+                } else {
+                    vm.addFilesToAlbum(album.id, files)
+                }
             },
             onCreateNew = { name, createKind ->
-                addToAlbumFile = null
-                vm.createAlbum(name, createKind, initialFileId = file.id)
+                val files = addToAlbumFiles
+                addToAlbumFiles = emptyList()
+                if (files.size == 1) {
+                    vm.createAlbum(name, createKind, initialFileId = files.first().id)
+                } else {
+                    vm.createAlbumWithFiles(name, createKind, files)
+                }
             }
         )
     }

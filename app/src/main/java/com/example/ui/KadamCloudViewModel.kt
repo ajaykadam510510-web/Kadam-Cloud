@@ -929,6 +929,49 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun copyFiles(files: List<CloudFile>, targetFolderId: String?) {
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            var copiedCount = 0
+            files.forEach { file ->
+                repository.copyFile(file, targetFolderId).onSuccess { created ->
+                    copiedCount++
+                    _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
+                    if (created.category == "image" || created.category == "video") {
+                        ensureSignedUrl(created)
+                    }
+                }
+            }
+            if (copiedCount > 0) {
+                showMessage("Copied $copiedCount item${if (copiedCount == 1) "" else "s"}")
+            } else {
+                showMessage("Unable to copy selected items")
+            }
+        }
+    }
+
+    fun setFilesOffline(files: List<CloudFile>, makeOffline: Boolean) {
+        if (files.isEmpty()) return
+        if (makeOffline) {
+            downloadFilesBatch(files)
+            return
+        }
+        viewModelScope.launch {
+            var removedCount = 0
+            files.forEach { file ->
+                if (file.isOffline) {
+                    repository.setFileOfflineFlag(file, false).onSuccess { updated ->
+                        removedCount++
+                        _uiState.update { s ->
+                            s.copy(files = s.files.map { if (it.id == updated.id) updated else it })
+                        }
+                    }
+                }
+            }
+            showMessage("Removed $removedCount item${if (removedCount == 1) "" else "s"} from Offline files")
+        }
+    }
+
     fun toggleFileFavourite(file: CloudFile) {
         viewModelScope.launch {
             repository.toggleFileFavourite(file).fold(
@@ -988,6 +1031,26 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                 },
                 onFailure = { showMessage(it.message ?: "Move to bin failed") }
             )
+        }
+    }
+
+    fun trashFiles(files: List<CloudFile>) {
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            var trashedCount = 0
+            files.forEach { file ->
+                repository.trashFile(file.id).onSuccess { updated ->
+                    trashedCount++
+                    _uiState.update { s ->
+                        s.copy(files = s.files.map { if (it.id == updated.id) updated else it })
+                    }
+                }
+            }
+            if (trashedCount > 0) {
+                showMessage("Moved $trashedCount item${if (trashedCount == 1) "" else "s"} to Rubbish bin")
+            } else {
+                showMessage("Unable to move selected items to Rubbish bin")
+            }
         }
     }
 
@@ -1093,6 +1156,44 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                     showMessage("Added to collection")
                 },
                 onFailure = { showMessage(it.message ?: "Already added or failed") }
+            )
+        }
+    }
+
+    fun addFilesToAlbum(albumId: String, files: List<CloudFile>) {
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            var addedCount = 0
+            files.forEach { file ->
+                repository.addFileToAlbum(albumId, file.id).onSuccess { item ->
+                    addedCount++
+                    _uiState.update { s -> s.copy(albumItems = s.albumItems + item) }
+                }
+            }
+            showMessage(
+                if (addedCount > 0) "Added $addedCount item${if (addedCount == 1) "" else "s"} to collection"
+                else "Selected items are already in collection"
+            )
+        }
+    }
+
+    fun createAlbumWithFiles(name: String, kind: String = "album", files: List<CloudFile>) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.createAlbum(name, kind).fold(
+                onSuccess = { album ->
+                    _uiState.update { s -> s.copy(albums = listOf(album) + s.albums) }
+                    var addedCount = 0
+                    files.forEach { file ->
+                        repository.addFileToAlbum(album.id, file.id).onSuccess { item ->
+                            addedCount++
+                            _uiState.update { s -> s.copy(albumItems = s.albumItems + item) }
+                        }
+                    }
+                    val label = if (kind == "playlist") "playlist" else "album"
+                    showMessage("Created $label \"${album.name}\" with $addedCount item${if (addedCount == 1) "" else "s"}")
+                },
+                onFailure = { showMessage(it.message ?: "Failed to create") }
             )
         }
     }
