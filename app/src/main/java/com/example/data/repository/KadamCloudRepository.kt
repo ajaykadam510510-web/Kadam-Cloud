@@ -125,6 +125,8 @@ class KadamCloudRepository(
         api.updatePassword(it.accessToken, newPassword)
     }
 
+    suspend fun sendPasswordReset(email: String): Result<Unit> = api.sendPasswordReset(email)
+
     suspend fun deleteAllUserDataAndSignOut(files: List<CloudFile>, folders: List<CloudFolder>): Result<Unit> {
         val result = withValidSession { session ->
             files.forEach { file ->

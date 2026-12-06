@@ -247,6 +247,26 @@ class SupabaseApiClient {
             }
         }
 
+    suspend fun sendPasswordReset(email: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                requireConfigured()
+                val payload = JSONObject().apply { put("email", email.trim()) }.toString()
+                val req = Request.Builder()
+                    .url("${SupabaseConfig.url}/auth/v1/recover")
+                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val bodyStr = res.body?.string()
+                    if (!res.isSuccessful) {
+                        throw SupabaseException(res.code, parseErrorMessage(bodyStr, res.code))
+                    }
+                }
+            }
+        }
+
     private fun toAuthSession(res: SupabaseAuthResponse, fallbackName: String?): AuthSession {
         val access = res.accessToken ?: throw SupabaseException(401, "Missing access token")
         val refresh = res.refreshToken ?: ""

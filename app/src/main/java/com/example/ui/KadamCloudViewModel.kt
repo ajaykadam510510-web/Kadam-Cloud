@@ -264,6 +264,35 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun sendPasswordReset(email: String) {
+        val trimmed = email.trim()
+        if (!trimmed.contains("@") || !trimmed.contains(".")) {
+            _uiState.update { it.copy(authError = "Enter a valid email address to reset your password.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthBusy = true, authError = null, authNotice = null) }
+            repository.sendPasswordReset(trimmed).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isAuthBusy = false,
+                            authNotice = "Password reset link sent to $trimmed."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isAuthBusy = false,
+                            authError = err.message ?: "Unable to send password reset email."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun refreshAll() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }

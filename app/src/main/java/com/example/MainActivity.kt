@@ -124,7 +124,8 @@ fun KadamCloudRoot(vm: KadamCloudViewModel = viewModel()) {
                 noticeMessage = uiState.authNotice,
                 onClearMessages = vm::clearAuthMessages,
                 onSignIn = vm::signIn,
-                onSignUp = vm::signUp
+                onSignUp = vm::signUp,
+                onSendPasswordReset = vm::sendPasswordReset
             )
             is AuthUiState.Authenticated -> {
                 if (isAppLocked) {
