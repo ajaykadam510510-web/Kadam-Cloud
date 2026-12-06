@@ -203,6 +203,27 @@ class SupabaseApiClient {
         }
     }
 
+    suspend fun updatePassword(accessToken: String, newPassword: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                requireConfigured()
+                val payload = JSONObject().apply { put("password", newPassword) }.toString()
+                val req = Request.Builder()
+                    .url("${SupabaseConfig.url}/auth/v1/user")
+                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .addHeader("Authorization", "Bearer $accessToken")
+                    .addHeader("Content-Type", "application/json")
+                    .put(payload.toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val bodyStr = res.body?.string()
+                    if (!res.isSuccessful) {
+                        throw SupabaseException(res.code, parseErrorMessage(bodyStr, res.code))
+                    }
+                }
+            }
+        }
+
     private fun toAuthSession(res: SupabaseAuthResponse, fallbackName: String?): AuthSession {
         val access = res.accessToken ?: throw SupabaseException(401, "Missing access token")
         val refresh = res.refreshToken ?: ""

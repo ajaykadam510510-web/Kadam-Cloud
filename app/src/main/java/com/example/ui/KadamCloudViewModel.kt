@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.AlbumItem
 import com.example.data.model.AuthSession
+import com.example.data.model.CameraUploadSettings
+import com.example.data.model.ChatSettings
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.ContactItem
@@ -15,6 +17,7 @@ import com.example.data.model.SharedLink
 import com.example.data.model.SortDirection
 import com.example.data.model.SortField
 import com.example.data.model.StorageBreakdown
+import com.example.data.model.SyncBackupSettings
 import com.example.data.model.SyncConfig
 import com.example.data.model.TransferTask
 import com.example.data.model.UserProfile
@@ -105,18 +108,67 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
     val isGridMode: StateFlow<Boolean> = repository.gridModeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val themeMode: StateFlow<String> = repository.themeModeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Dark")
+
+    val hideRecentActivity: StateFlow<Boolean> = repository.hideRecentActivityFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val gallerySubfolders: StateFlow<Boolean> = repository.gallerySubfoldersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val audioBackground: StateFlow<Boolean> = repository.audioBackgroundFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val passcodePin: StateFlow<String?> = repository.passcodePinFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val cameraUploadSettings: StateFlow<CameraUploadSettings> = repository.cameraUploadSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CameraUploadSettings())
+
+    val syncBackupSettings: StateFlow<SyncBackupSettings> = repository.syncBackupSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SyncBackupSettings())
+
+    val chatSettings: StateFlow<ChatSettings> = repository.chatSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatSettings())
+
+    private val _debrisCacheBytes = MutableStateFlow(repository.offlineFileManager.totalDebrisCacheBytes())
+    val debrisCacheBytes: StateFlow<Long> = _debrisCacheBytes.asStateFlow()
+
+    private val _isAppLocked = MutableStateFlow(false)
+    val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+
     val isSupabaseConfigured: Boolean
         get() = SupabaseConfig.isConfigured
 
     init {
         viewModelScope.launch {
+            var checkedInitialPin = false
             repository.sessionFlow.collectLatest { session ->
                 if (session == null) {
                     _authState.value = AuthUiState.Unauthenticated
                     _uiState.value = KadamCloudUiState()
+                    _isAppLocked.value = false
                 } else {
                     _authState.value = AuthUiState.Authenticated(session)
+                    if (!checkedInitialPin) {
+                        checkedInitialPin = true
+                        if (!passcodePin.value.isNullOrBlank()) {
+                            _isAppLocked.value = true
+                        }
+                    }
                     refreshAll()
+                }
+            }
+        }
+        viewModelScope.launch {
+            var initialized = false
+            repository.passcodePinFlow.collectLatest { pin ->
+                if (!initialized) {
+                    initialized = true
+                    if (!pin.isNullOrBlank() && _authState.value is AuthUiState.Authenticated) {
+                        _isAppLocked.value = true
+                    }
                 }
             }
         }
@@ -334,7 +386,180 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
     fun enableCameraUploads(enabled: Boolean) {
         viewModelScope.launch {
             repository.setCameraUploadsEnabled(enabled)
-            showMessage(if (enabled) "Camera uploads enabled" else "Camera uploads paused")
+            if (enabled) {
+                val settings = cameraUploadSettings.value.copy(enabled = true)
+                val pauseReason = repository.checkCameraUploadPauseReason(settings)
+                if (pauseReason != null) {
+                    showMessage(pauseReason)
+                } else if (!settings.localCameraFolderUri.isNullOrBlank() || !settings.secondaryMediaFolderUri.isNullOrBlank()) {
+                    runCameraFoldersBackup(settings)
+                } else {
+                    showMessage("Camera uploads enabled")
+                }
+            } else {
+                showMessage("Camera uploads paused")
+            }
+        }
+    }
+
+    fun setCameraHowToUpload(mode: String) {
+        viewModelScope.launch { repository.setCameraHowToUpload(mode) }
+    }
+
+    fun setCameraChargingOnly(chargingOnly: Boolean) {
+        viewModelScope.launch { repository.setCameraChargingOnly(chargingOnly) }
+    }
+
+    fun setCameraFileType(fileType: String) {
+        viewModelScope.launch { repository.setCameraFileType(fileType) }
+    }
+
+    fun setCameraIncludeLocation(include: Boolean) {
+        viewModelScope.launch { repository.setCameraIncludeLocation(include) }
+    }
+
+    fun setCameraVideoQuality(quality: String) {
+        viewModelScope.launch { repository.setCameraVideoQuality(quality) }
+    }
+
+    fun setCameraKeepDeviceNames(keep: Boolean) {
+        viewModelScope.launch { repository.setCameraKeepDeviceNames(keep) }
+    }
+
+    fun setCameraLocalFolder(treeUri: String, pathLabel: String) {
+        viewModelScope.launch {
+            repository.setCameraLocalFolder(treeUri, pathLabel)
+            val updated = cameraUploadSettings.value.copy(
+                localCameraFolderUri = treeUri,
+                localCameraFolderPath = pathLabel
+            )
+            if (updated.enabled) {
+                runCameraFoldersBackup(updated)
+            } else {
+                showMessage("Local camera folder set to $pathLabel")
+            }
+        }
+    }
+
+    fun setCameraRemoteFolder(folder: CloudFolder?) {
+        viewModelScope.launch {
+            if (folder == null) {
+                repository.setCameraRemoteFolder(null, "Camera uploads")
+                showMessage("Kadam Cloud Camera uploads folder set to Camera uploads")
+            } else {
+                repository.setCameraRemoteFolder(folder.id, folder.name)
+                showMessage("Camera uploads folder set to ${folder.name}")
+            }
+        }
+    }
+
+    fun setCameraSecondaryFolder(treeUri: String?, label: String?) {
+        viewModelScope.launch {
+            repository.setCameraSecondaryFolder(treeUri, label)
+            if (treeUri != null && cameraUploadSettings.value.enabled) {
+                val updated = cameraUploadSettings.value.copy(
+                    secondaryMediaFolderUri = treeUri,
+                    secondaryMediaFolderLabel = label
+                )
+                runCameraFoldersBackup(updated)
+            } else if (treeUri == null) {
+                showMessage("Secondary media uploads disabled")
+            } else {
+                showMessage("Secondary media folder set to ${label ?: "Selected folder"}")
+            }
+        }
+    }
+
+    private suspend fun runCameraFoldersBackup(settings: CameraUploadSettings) {
+        val pauseReason = repository.checkCameraUploadPauseReason(settings)
+        if (pauseReason != null) {
+            showMessage(pauseReason)
+            return
+        }
+        val targetRes = repository.ensureCameraTargetFolder(settings, _uiState.value.activeFolders)
+        val targetFolder = targetRes.getOrElse {
+            showMessage(it.message ?: "Unable to prepare Camera uploads folder")
+            return
+        }
+        if (_uiState.value.folders.none { it.id == targetFolder.id }) {
+            _uiState.update { it.copy(folders = it.folders + targetFolder) }
+        }
+        val existingInFolder = _uiState.value.activeFiles.filter { it.folderId == targetFolder.id }
+        var queuedTotal = 0
+        settings.localCameraFolderUri?.let { uri ->
+            repository.scanAndUploadCameraFolder(uri, targetFolder.id, settings, existingInFolder) { created ->
+                _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
+                ensureSignedUrl(created)
+            }.onSuccess { queuedTotal += it }
+        }
+        settings.secondaryMediaFolderUri?.let { uri ->
+            repository.scanAndUploadCameraFolder(uri, targetFolder.id, settings, existingInFolder) { created ->
+                _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
+                ensureSignedUrl(created)
+            }.onSuccess { queuedTotal += it }
+        }
+        if (queuedTotal > 0) {
+            showMessage("Uploading $queuedTotal camera items to \"${targetFolder.name}\"...")
+        } else {
+            showMessage("Camera folder is up to date")
+        }
+    }
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch {
+            repository.setThemeMode(mode)
+            showMessage("Theme set to $mode")
+        }
+    }
+
+    fun setHideRecentActivity(hide: Boolean) {
+        viewModelScope.launch { repository.setHideRecentActivity(hide) }
+    }
+
+    fun setGallerySubfolders(enabled: Boolean) {
+        viewModelScope.launch { repository.setGallerySubfolders(enabled) }
+    }
+
+    fun setAudioBackground(enabled: Boolean) {
+        viewModelScope.launch { repository.setAudioBackground(enabled) }
+    }
+
+    fun setPasscodePin(pin: String?) {
+        viewModelScope.launch {
+            repository.setPasscodePin(pin)
+            _isAppLocked.value = false
+            showMessage(if (pin.isNullOrBlank()) "Passcode lock disabled" else "Passcode lock enabled")
+        }
+    }
+
+    fun unlockWithPin(entered: String): Boolean {
+        val actual = passcodePin.value
+        return if (actual == null || entered == actual) {
+            _isAppLocked.value = false
+            true
+        } else {
+            false
+        }
+    }
+
+    fun changePassword(newPassword: String) {
+        if (newPassword.length < 6) {
+            showMessage("Password must be at least 6 characters")
+            return
+        }
+        viewModelScope.launch {
+            repository.updatePassword(newPassword).fold(
+                onSuccess = { showMessage("Password updated") },
+                onFailure = { showMessage(it.message ?: "Failed to update password") }
+            )
+        }
+    }
+
+    fun deleteAccountAndSignOut() {
+        viewModelScope.launch {
+            val state = _uiState.value
+            repository.deleteAllUserDataAndSignOut(state.files, state.folders)
+            showMessage("Cloud files deleted and signed out")
         }
     }
 
@@ -435,6 +660,38 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         showMessage(
             if (uris.size == 1) "Uploading file..." else "Uploading ${uris.size} files..."
         )
+    }
+
+    fun uploadCameraPickedMedia(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val settings = cameraUploadSettings.value
+            val pauseReason = repository.checkCameraUploadPauseReason(settings)
+            if (pauseReason != null) {
+                showMessage(pauseReason)
+                return@launch
+            }
+            val folderRes = repository.ensureCameraTargetFolder(settings, _uiState.value.activeFolders)
+            val targetFolder = folderRes.getOrElse {
+                showMessage(it.message ?: "Unable to prepare Camera uploads folder")
+                return@launch
+            }
+            if (_uiState.value.folders.none { it.id == targetFolder.id }) {
+                _uiState.update { it.copy(folders = it.folders + targetFolder) }
+            }
+            uris.forEachIndexed { index, uri ->
+                val overrideName = if (settings.keepDeviceFileNames) {
+                    null
+                } else {
+                    "KadamCam_${System.currentTimeMillis()}_${index + 1}.jpg"
+                }
+                repository.enqueueUpload(uri, targetFolder.id, overrideFileName = overrideName) { created ->
+                    _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
+                    ensureSignedUrl(created)
+                }
+            }
+            showMessage("Uploading ${uris.size} item(s) to \"${targetFolder.name}\"...")
+        }
     }
 
     fun uploadCameraScan(uri: Uri) {
@@ -761,6 +1018,65 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearPreviewCache() {
         repository.offlineFileManager.clearPreviewCache()
+        _debrisCacheBytes.value = repository.offlineFileManager.totalDebrisCacheBytes()
         showMessage("Preview cache cleared")
+    }
+
+    fun setSyncConnectionType(type: String) {
+        viewModelScope.launch { repository.setSyncConnectionType(type) }
+    }
+
+    fun setSyncBatteryUsage(mode: String) {
+        viewModelScope.launch { repository.setSyncBatteryUsage(mode) }
+    }
+
+    fun setSyncPauseOnBatterySaver(pause: Boolean) {
+        viewModelScope.launch { repository.setSyncPauseOnBatterySaver(pause) }
+    }
+
+    fun refreshDebrisCacheSize() {
+        _debrisCacheBytes.value = repository.offlineFileManager.totalDebrisCacheBytes()
+    }
+
+    fun clearDebrisCache() {
+        repository.offlineFileManager.clearDebrisCache()
+        _debrisCacheBytes.value = repository.offlineFileManager.totalDebrisCacheBytes()
+        showMessage("Local .debris cache cleared")
+    }
+
+    fun setChatNotifications(enabled: Boolean) {
+        viewModelScope.launch { repository.setChatNotifications(enabled) }
+    }
+
+    fun setChatStatus(status: String) {
+        viewModelScope.launch { repository.setChatStatus(status) }
+    }
+
+    fun setChatAutoAway(enabled: Boolean) {
+        viewModelScope.launch { repository.setChatAutoAway(enabled) }
+    }
+
+    fun setChatAutoAwayDelay(delay: String) {
+        viewModelScope.launch { repository.setChatAutoAwayDelay(delay) }
+    }
+
+    fun setChatStatusPersistence(enabled: Boolean) {
+        viewModelScope.launch { repository.setChatStatusPersistence(enabled) }
+    }
+
+    fun setChatShowLastSeen(enabled: Boolean) {
+        viewModelScope.launch { repository.setChatShowLastSeen(enabled) }
+    }
+
+    fun setChatImageQuality(quality: String) {
+        viewModelScope.launch { repository.setChatImageQuality(quality) }
+    }
+
+    fun setChatVideoQuality(quality: String) {
+        viewModelScope.launch { repository.setChatVideoQuality(quality) }
+    }
+
+    fun setChatLinkPreviews(enabled: Boolean) {
+        viewModelScope.launch { repository.setChatLinkPreviews(enabled) }
     }
 }

@@ -146,3 +146,40 @@ data class StorageBreakdown(
     val otherBytes: Long = 0L,
     val trashBytes: Long = 0L
 )
+
+data class CameraUploadSettings(
+    val enabled: Boolean = false,
+    val howToUpload: String = "Wi-Fi only",
+    val uploadOnlyWhileCharging: Boolean = false,
+    val fileUploadType: String = "Photos and videos",
+    val includeLocationTags: Boolean = false,
+    val videoQuality: String = "Original",
+    val keepDeviceFileNames: Boolean = true,
+    val localCameraFolderUri: String? = null,
+    val localCameraFolderPath: String = "/storage/emulated/0/DCIM/",
+    val remoteCameraFolderId: String? = null,
+    val remoteCameraFolderName: String = "Camera uploads",
+    val secondaryMediaFolderUri: String? = null,
+    val secondaryMediaFolderLabel: String? = null
+)
+
+data class SyncBackupSettings(
+    val connectionType: String = "Wi-Fi or mobile data",
+    val batteryUsage: String = "Sync always",
+    val pauseOnBatterySaver: Boolean = false
+)
+
+data class ChatSettings(
+    val notificationsEnabled: Boolean = true,
+    val status: String = "Online",
+    val autoAway: Boolean = true,
+    val autoAwayDelay: String = "5 minutes",
+    val statusPersistence: Boolean = false,
+    val showLastSeen: Boolean = true,
+    val imageQuality: String = "Automatic",
+    val videoQuality: String = "Medium",
+    val linkPreviewsEnabled: Boolean = true
+)
+
+
+

@@ -81,6 +81,9 @@ enum class MenuDestination {
     OFFLINE_FILES,
     RUBBISH_BIN,
     SETTINGS,
+    CAMERA_UPLOADS,
+    SYNC_AND_BACKUP,
+    CHAT_SETTINGS,
     NOTIFICATIONS
 }
 

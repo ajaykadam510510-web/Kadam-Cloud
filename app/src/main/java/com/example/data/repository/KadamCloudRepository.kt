@@ -1,20 +1,29 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.example.data.local.OfflineFileManager
 import com.example.data.local.SessionStore
 import com.example.data.model.AlbumItem
 import com.example.data.model.AuthSession
+import com.example.data.model.CameraUploadSettings
+import com.example.data.model.ChatSettings
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.ContactItem
 import com.example.data.model.MediaAlbum
 import com.example.data.model.SharedLink
 import com.example.data.model.StorageBreakdown
+import com.example.data.model.SyncBackupSettings
 import com.example.data.model.SyncConfig
 import com.example.data.model.TransferStatus
 import com.example.data.model.TransferTask
@@ -32,6 +41,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -57,11 +67,66 @@ class KadamCloudRepository(
     val hideCameraBannerFlow: Flow<Boolean> = sessionStore.hideCameraBannerFlow
     val hideSyncBannerFlow: Flow<Boolean> = sessionStore.hideSyncBannerFlow
     val gridModeFlow: Flow<Boolean> = sessionStore.gridModeFlow
+    val themeModeFlow: Flow<String> = sessionStore.themeModeFlow
+    val hideRecentActivityFlow: Flow<Boolean> = sessionStore.hideRecentActivityFlow
+    val gallerySubfoldersFlow: Flow<Boolean> = sessionStore.gallerySubfoldersFlow
+    val audioBackgroundFlow: Flow<Boolean> = sessionStore.audioBackgroundFlow
+    val passcodePinFlow: Flow<String?> = sessionStore.passcodePinFlow
+    val cameraUploadSettingsFlow: Flow<CameraUploadSettings> = sessionStore.cameraUploadSettingsFlow
+    val syncBackupSettingsFlow: Flow<SyncBackupSettings> = sessionStore.syncBackupSettingsFlow
+    val chatSettingsFlow: Flow<ChatSettings> = sessionStore.chatSettingsFlow
 
     suspend fun setCameraUploadsEnabled(enabled: Boolean) = sessionStore.setCameraUploadsEnabled(enabled)
+    suspend fun setSyncConnectionType(type: String) = sessionStore.setSyncConnectionType(type)
+    suspend fun setSyncBatteryUsage(mode: String) = sessionStore.setSyncBatteryUsage(mode)
+    suspend fun setSyncPauseOnBatterySaver(pause: Boolean) = sessionStore.setSyncPauseOnBatterySaver(pause)
+    suspend fun setChatNotifications(enabled: Boolean) = sessionStore.setChatNotifications(enabled)
+    suspend fun setChatStatus(status: String) = sessionStore.setChatStatus(status)
+    suspend fun setChatAutoAway(enabled: Boolean) = sessionStore.setChatAutoAway(enabled)
+    suspend fun setChatAutoAwayDelay(delay: String) = sessionStore.setChatAutoAwayDelay(delay)
+    suspend fun setChatStatusPersistence(enabled: Boolean) = sessionStore.setChatStatusPersistence(enabled)
+    suspend fun setChatShowLastSeen(enabled: Boolean) = sessionStore.setChatShowLastSeen(enabled)
+    suspend fun setChatImageQuality(quality: String) = sessionStore.setChatImageQuality(quality)
+    suspend fun setChatVideoQuality(quality: String) = sessionStore.setChatVideoQuality(quality)
+    suspend fun setChatLinkPreviews(enabled: Boolean) = sessionStore.setChatLinkPreviews(enabled)
+    suspend fun setCameraHowToUpload(mode: String) = sessionStore.setCameraHowToUpload(mode)
+    suspend fun setCameraChargingOnly(chargingOnly: Boolean) = sessionStore.setCameraChargingOnly(chargingOnly)
+    suspend fun setCameraFileType(fileType: String) = sessionStore.setCameraFileType(fileType)
+    suspend fun setCameraIncludeLocation(include: Boolean) = sessionStore.setCameraIncludeLocation(include)
+    suspend fun setCameraVideoQuality(quality: String) = sessionStore.setCameraVideoQuality(quality)
+    suspend fun setCameraKeepDeviceNames(keep: Boolean) = sessionStore.setCameraKeepDeviceNames(keep)
+    suspend fun setCameraLocalFolder(uri: String?, pathLabel: String) = sessionStore.setCameraLocalFolder(uri, pathLabel)
+    suspend fun setCameraRemoteFolder(folderId: String?, folderName: String) = sessionStore.setCameraRemoteFolder(folderId, folderName)
+    suspend fun setCameraSecondaryFolder(uri: String?, label: String?) = sessionStore.setCameraSecondaryFolder(uri, label)
     suspend fun setHideCameraBanner(hide: Boolean) = sessionStore.setHideCameraBanner(hide)
     suspend fun setHideSyncBanner(hide: Boolean) = sessionStore.setHideSyncBanner(hide)
     suspend fun setGridMode(grid: Boolean) = sessionStore.setGridMode(grid)
+    suspend fun setThemeMode(mode: String) = sessionStore.setThemeMode(mode)
+    suspend fun setHideRecentActivity(hide: Boolean) = sessionStore.setHideRecentActivity(hide)
+    suspend fun setGallerySubfolders(enabled: Boolean) = sessionStore.setGallerySubfolders(enabled)
+    suspend fun setAudioBackground(enabled: Boolean) = sessionStore.setAudioBackground(enabled)
+    suspend fun setPasscodePin(pin: String?) = sessionStore.setPasscodePin(pin)
+
+    suspend fun updatePassword(newPassword: String): Result<Unit> = withValidSession {
+        api.updatePassword(it.accessToken, newPassword)
+    }
+
+    suspend fun deleteAllUserDataAndSignOut(files: List<CloudFile>, folders: List<CloudFolder>): Result<Unit> {
+        val result = withValidSession { session ->
+            files.forEach { file ->
+                api.deleteStorageObject(session.accessToken, file.storagePath)
+                offlineFileManager.removeOfflineFile(file.id, file.name)
+                api.deleteFileMetadataForever(session.accessToken, file.id)
+            }
+            folders.forEach { folder ->
+                api.deleteFolderForever(session.accessToken, folder.id)
+            }
+            Result.success(Unit)
+        }
+        offlineFileManager.clearPreviewCache()
+        signOut()
+        return result
+    }
 
     suspend fun signIn(email: String, password: String): Result<AuthSession> {
         val result = api.signIn(email, password)
@@ -338,6 +403,10 @@ class KadamCloudRepository(
         existingFilesInFolder: List<CloudFile>,
         onCompletedOne: () -> Unit
     ): Result<Int> {
+        val syncSettings = sessionStore.syncBackupSettingsFlow.first()
+        checkSyncBackupPauseReason(syncSettings)?.let { reason ->
+            return Result.failure(IllegalStateException(reason))
+        }
         val treeUri = Uri.parse(sync.localTreeUri)
         val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             ?: return Result.failure(IllegalStateException("Cannot access local folder"))
@@ -383,6 +452,163 @@ class KadamCloudRepository(
             api.updateSyncConfig(session.accessToken, sync.id, mapOf("last_synced_at" to FormatUtils.currentIsoUtc()))
         }
         return Result.success(uploadedCount)
+    }
+
+    fun checkSyncBackupPauseReason(settings: SyncBackupSettings): String? {
+        if (settings.connectionType == "Wi-Fi only") {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val network = cm?.activeNetwork
+            val caps = if (network != null) cm.getNetworkCapabilities(network) else null
+            val hasUnmeteredOrWifi = caps != null && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                )
+            if (!hasUnmeteredOrWifi) {
+                return "Sync paused: waiting for Wi-Fi connection."
+            }
+        }
+        if (settings.pauseOnBatterySaver) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm?.isPowerSaveMode == true) {
+                return "Sync paused while battery saver is on."
+            }
+        }
+        if (settings.batteryUsage != "Sync always") {
+            val batteryStatus = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val status = batteryStatus?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            val level = batteryStatus?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batteryStatus?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.coerceAtLeast(1) ?: 100
+            val pct = if (level >= 0) (level * 100) / scale else 100
+            if (settings.batteryUsage == "Only while charging" && !isCharging) {
+                return "Sync paused until device is charging."
+            }
+            if (settings.batteryUsage == "Pause when battery is below 20%" && pct < 20) {
+                return "Sync paused while battery is below 20%."
+            }
+        }
+        return null
+    }
+
+    /**
+     * Checks Wi-Fi-only and charging/battery >= 20% rules configured on the Camera uploads screen.
+     * Returns null when uploads are permitted, or a user-facing pause reason otherwise.
+     */
+    fun checkCameraUploadPauseReason(settings: CameraUploadSettings): String? {
+        if (settings.howToUpload == "Wi-Fi only") {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val network = cm?.activeNetwork
+            val caps = if (network != null) cm.getNetworkCapabilities(network) else null
+            val hasUnmeteredOrWifi = caps != null && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                )
+            if (!hasUnmeteredOrWifi) {
+                return "Camera uploads paused: waiting for Wi-Fi connection."
+            }
+        }
+        if (settings.uploadOnlyWhileCharging) {
+            val batteryStatus = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val status = batteryStatus?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            val level = batteryStatus?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batteryStatus?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.coerceAtLeast(1) ?: 100
+            val pct = if (level >= 0) (level * 100) / scale else 100
+            if (!isCharging) {
+                return "Camera uploads paused until you start charging your device."
+            }
+            if (pct < 20) {
+                return "Camera uploads paused while battery is below 20%."
+            }
+        }
+        return null
+    }
+
+    suspend fun ensureCameraTargetFolder(
+        settings: CameraUploadSettings,
+        activeFolders: List<CloudFolder>
+    ): Result<CloudFolder> {
+        val byId = settings.remoteCameraFolderId?.let { id -> activeFolders.firstOrNull { it.id == id } }
+        if (byId != null) return Result.success(byId)
+
+        val desiredName = settings.remoteCameraFolderName.ifBlank { "Camera uploads" }
+        val byName = activeFolders.firstOrNull { it.parentId == null && it.name.equals(desiredName, ignoreCase = true) }
+        if (byName != null) {
+            sessionStore.setCameraRemoteFolder(byName.id, byName.name)
+            return Result.success(byName)
+        }
+
+        val created = createFolder(desiredName, null)
+        created.onSuccess { folder ->
+            sessionStore.setCameraRemoteFolder(folder.id, folder.name)
+        }
+        return created
+    }
+
+    fun scanAndUploadCameraFolder(
+        treeUriStr: String,
+        targetFolderId: String,
+        settings: CameraUploadSettings,
+        existingFilesInFolder: List<CloudFile>,
+        onUploadedOne: (CloudFile) -> Unit
+    ): Result<Int> {
+        val treeUri = Uri.parse(treeUriStr)
+        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("Cannot access selected local folder"))
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val existingNames = existingFilesInFolder.map { it.name }.toSet()
+        val allowVideos = settings.fileUploadType != "Photos only"
+        val toUpload = mutableListOf<Pair<Uri, String>>()
+
+        context.contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val docId = if (idCol >= 0) cursor.getString(idCol) else null
+                val rawName = if (nameCol >= 0) cursor.getString(nameCol) else null
+                val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "" else ""
+                if (docId.isNullOrBlank() || rawName.isNullOrBlank() || mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    continue
+                }
+                val category = FormatUtils.inferCategory(mime, rawName)
+                val matchesType = category == "image" || (allowVideos && category == "video")
+                if (!matchesType) continue
+
+                val uploadName = if (settings.keepDeviceFileNames) {
+                    rawName
+                } else {
+                    val ext = rawName.substringAfterLast('.', if (category == "video") "mp4" else "jpg")
+                    "KadamCam_${System.currentTimeMillis()}_${toUpload.size + 1}.$ext"
+                }
+                if (rawName !in existingNames && uploadName !in existingNames) {
+                    val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    toUpload.add(fileUri to uploadName)
+                }
+            }
+        }
+
+        toUpload.forEach { (fileUri, uploadName) ->
+            enqueueUpload(
+                uri = fileUri,
+                targetFolderId = targetFolderId,
+                overrideFileName = uploadName,
+                onSuccess = onUploadedOne
+            )
+        }
+        return Result.success(toUpload.size)
     }
 
     // ========================================================================

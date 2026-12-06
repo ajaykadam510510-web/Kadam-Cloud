@@ -96,6 +96,7 @@ fun MediaScreen(
     uiState: KadamCloudUiState,
     cameraUploadsEnabled: Boolean,
     hideCameraBanner: Boolean,
+    gallerySubfolders: Boolean = true,
     onEnableCameraUploads: () -> Unit,
     onDismissCameraBanner: () -> Unit,
     onPickMediaToUpload: () -> Unit,
@@ -113,8 +114,10 @@ fun MediaScreen(
     var createKind by remember { mutableStateOf("album") }
     var selectedAlbum by remember { mutableStateOf<MediaAlbum?>(null) }
 
-    val mediaFiles = remember(uiState.activeFiles, searchQuery) {
-        val base = uiState.activeFiles.filter { it.category == "image" || it.category == "video" }
+    val mediaFiles = remember(uiState.activeFiles, searchQuery, gallerySubfolders) {
+        val base = uiState.activeFiles.filter {
+            (it.category == "image" || it.category == "video") && (gallerySubfolders || it.folderId == null)
+        }
         if (searchQuery.isBlank()) base else base.filter { it.name.contains(searchQuery, ignoreCase = true) }
     }
     val videoFiles = remember(mediaFiles) { mediaFiles.filter { it.category == "video" } }

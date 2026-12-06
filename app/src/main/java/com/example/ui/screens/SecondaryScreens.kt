@@ -70,11 +70,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CameraUploadSettings
+import com.example.data.model.ChatSettings
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.ContactItem
 import com.example.data.model.SharedLink
 import com.example.data.model.StorageBreakdown
+import com.example.data.model.SyncBackupSettings
 import com.example.data.model.TransferStatus
 import com.example.data.model.TransferTask
 import com.example.data.model.TransferType
@@ -108,6 +111,11 @@ fun MenuDetailHost(
     transfers: List<TransferTask>,
     cameraUploadsEnabled: Boolean,
     isGridMode: Boolean,
+    themeMode: String = "Dark",
+    hideRecentActivity: Boolean = false,
+    gallerySubfolders: Boolean = true,
+    audioBackground: Boolean = true,
+    hasPasscodeLock: Boolean = false,
     offlineBytesUsed: Long,
     onBack: () -> Unit,
     onUpdateName: (String) -> Unit,
@@ -128,8 +136,49 @@ fun MenuDetailHost(
     onDeleteFolderForever: (CloudFolder) -> Unit,
     onEmptyBin: () -> Unit,
     onToggleCameraUploads: (Boolean) -> Unit,
+    cameraUploadSettings: CameraUploadSettings = CameraUploadSettings(),
+    onSetCameraHowToUpload: (String) -> Unit = {},
+    onSetCameraChargingOnly: (Boolean) -> Unit = {},
+    onSetCameraFileType: (String) -> Unit = {},
+    onSetCameraIncludeLocation: (Boolean) -> Unit = {},
+    onSetCameraVideoQuality: (String) -> Unit = {},
+    onSetCameraKeepDeviceNames: (Boolean) -> Unit = {},
+    onPickCameraLocalFolder: () -> Unit = {},
+    onSelectCameraRemoteFolder: (CloudFolder?) -> Unit = {},
+    onPickCameraSecondaryFolder: () -> Unit = {},
+    onClearCameraSecondaryFolder: () -> Unit = {},
+    onOpenCameraUploadsFromSettings: () -> Unit = {},
+    syncBackupSettings: SyncBackupSettings = SyncBackupSettings(),
+    debrisCacheBytes: Long = 0L,
+    onRefreshDebrisCacheSize: () -> Unit = {},
+    onSetSyncConnectionType: (String) -> Unit = {},
+    onSetSyncBatteryUsage: (String) -> Unit = {},
+    onSetSyncPauseOnBatterySaver: (Boolean) -> Unit = {},
+    onClearDebrisCache: () -> Unit = {},
+    chatSettings: ChatSettings = ChatSettings(),
+    onOpenChatFromSettings: () -> Unit = {},
+    onSetChatNotifications: (Boolean) -> Unit = {},
+    onSetChatStatus: (String) -> Unit = {},
+    onSetChatAutoAway: (Boolean) -> Unit = {},
+    onSetChatAutoAwayDelay: (String) -> Unit = {},
+    onSetChatStatusPersistence: (Boolean) -> Unit = {},
+    onSetChatShowLastSeen: (Boolean) -> Unit = {},
+    onSetChatImageQuality: (String) -> Unit = {},
+    onSetChatVideoQuality: (String) -> Unit = {},
+    onSetChatLinkPreviews: (Boolean) -> Unit = {},
     onToggleGridMode: () -> Unit,
     onClearCache: () -> Unit,
+    onSetThemeMode: (String) -> Unit = {},
+    onOpenSyncsFromSettings: () -> Unit = {},
+    onOpenTransfersFromSettings: () -> Unit = {},
+    onOpenStorageFromSettings: () -> Unit = {},
+    onSortChange: (com.example.data.model.SortField, com.example.data.model.SortDirection) -> Unit = { _, _ -> },
+    onSetHideRecentActivity: (Boolean) -> Unit = {},
+    onSetGallerySubfolders: (Boolean) -> Unit = {},
+    onSetAudioBackground: (Boolean) -> Unit = {},
+    onSetPasscodePin: (String?) -> Unit = {},
+    onChangePassword: (String) -> Unit = {},
+    onDeleteAccount: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -147,6 +196,9 @@ fun MenuDetailHost(
         MenuDestination.OFFLINE_FILES -> "Offline files"
         MenuDestination.RUBBISH_BIN -> "Rubbish bin"
         MenuDestination.SETTINGS -> "Settings"
+        MenuDestination.CAMERA_UPLOADS -> "Camera uploads"
+        MenuDestination.SYNC_AND_BACKUP -> "Sync and backup"
+        MenuDestination.CHAT_SETTINGS -> "Chat"
         MenuDestination.NOTIFICATIONS -> "Activity"
     }
 
@@ -202,7 +254,9 @@ fun MenuDetailHost(
                 )
             }
         }
-        HorizontalDivider(color = KadamDivider)
+        if (destination != MenuDestination.SYNC_AND_BACKUP) {
+            HorizontalDivider(color = KadamDivider)
+        }
 
         when (destination) {
             MenuDestination.STORAGE -> StorageDetailView(storageBreakdown, offlineBytesUsed, onClearCache)
@@ -243,11 +297,66 @@ fun MenuDetailHost(
             MenuDestination.ACHIEVEMENTS -> AchievementsDetailView(uiState)
             MenuDestination.DEVICE_CENTRE -> DeviceCentreDetailView(offlineBytesUsed, uiState.syncConfigs.size)
             MenuDestination.SETTINGS -> SettingsDetailView(
+                themeMode = themeMode,
                 cameraUploadsEnabled = cameraUploadsEnabled,
                 isGridMode = isGridMode,
-                onToggleCameraUploads = onToggleCameraUploads,
+                sortField = uiState.sortField,
+                sortDirection = uiState.sortDirection,
+                hideRecentActivity = hideRecentActivity,
+                gallerySubfolders = gallerySubfolders,
+                audioBackground = audioBackground,
+                hasPasscodeLock = hasPasscodeLock,
+                onSetThemeMode = onSetThemeMode,
+                onOpenCameraUploads = onOpenCameraUploadsFromSettings,
+                onOpenSyncs = onOpenSyncsFromSettings,
+                onOpenChat = onOpenChatFromSettings,
+                onOpenTransfers = onOpenTransfersFromSettings,
+                onOpenFileManagement = onOpenStorageFromSettings,
                 onToggleGridMode = onToggleGridMode,
-                onClearCache = onClearCache
+                onSortChange = onSortChange,
+                onSetHideRecentActivity = onSetHideRecentActivity,
+                onSetGallerySubfolders = onSetGallerySubfolders,
+                onSetAudioBackground = onSetAudioBackground,
+                onSetPasscodePin = onSetPasscodePin,
+                onChangePassword = onChangePassword,
+                onDeleteAccount = onDeleteAccount,
+                onShowMessage = onShowMessage
+            )
+            MenuDestination.CAMERA_UPLOADS -> CameraUploadsDetailView(
+                settings = cameraUploadSettings,
+                folders = uiState.activeFolders,
+                onToggleEnabled = onToggleCameraUploads,
+                onSetHowToUpload = onSetCameraHowToUpload,
+                onSetChargingOnly = onSetCameraChargingOnly,
+                onSetFileType = onSetCameraFileType,
+                onSetIncludeLocation = onSetCameraIncludeLocation,
+                onSetVideoQuality = onSetCameraVideoQuality,
+                onSetKeepDeviceNames = onSetCameraKeepDeviceNames,
+                onPickLocalCameraFolder = onPickCameraLocalFolder,
+                onSelectRemoteFolder = onSelectCameraRemoteFolder,
+                onPickSecondaryMediaFolder = onPickCameraSecondaryFolder,
+                onClearSecondaryMediaFolder = onClearCameraSecondaryFolder
+            )
+            MenuDestination.SYNC_AND_BACKUP -> SyncAndBackupDetailView(
+                settings = syncBackupSettings,
+                debrisCacheBytes = debrisCacheBytes,
+                onRefreshCacheSize = onRefreshDebrisCacheSize,
+                onSetConnectionType = onSetSyncConnectionType,
+                onSetBatteryUsage = onSetSyncBatteryUsage,
+                onSetPauseOnBatterySaver = onSetSyncPauseOnBatterySaver,
+                onClearDebrisCache = onClearDebrisCache
+            )
+            MenuDestination.CHAT_SETTINGS -> ChatSettingsDetailView(
+                settings = chatSettings,
+                onSetNotifications = onSetChatNotifications,
+                onSetStatus = onSetChatStatus,
+                onSetAutoAway = onSetChatAutoAway,
+                onSetAutoAwayDelay = onSetChatAutoAwayDelay,
+                onSetStatusPersistence = onSetChatStatusPersistence,
+                onSetShowLastSeen = onSetChatShowLastSeen,
+                onSetImageQuality = onSetChatImageQuality,
+                onSetVideoQuality = onSetChatVideoQuality,
+                onSetLinkPreviews = onSetChatLinkPreviews
             )
             MenuDestination.PROFILE -> ProfileDetailView(
                 fullName = uiState.profile?.fullName ?: "",
@@ -761,65 +870,573 @@ private fun DeviceCentreDetailView(offlineBytes: Long, syncCount: Int) {
 
 @Composable
 private fun SettingsDetailView(
+    themeMode: String,
     cameraUploadsEnabled: Boolean,
     isGridMode: Boolean,
-    onToggleCameraUploads: (Boolean) -> Unit,
+    sortField: com.example.data.model.SortField,
+    sortDirection: com.example.data.model.SortDirection,
+    hideRecentActivity: Boolean,
+    gallerySubfolders: Boolean,
+    audioBackground: Boolean,
+    hasPasscodeLock: Boolean,
+    onSetThemeMode: (String) -> Unit,
+    onOpenCameraUploads: () -> Unit,
+    onOpenSyncs: () -> Unit,
+    onOpenChat: () -> Unit,
+    onOpenTransfers: () -> Unit,
+    onOpenFileManagement: () -> Unit,
     onToggleGridMode: () -> Unit,
-    onClearCache: () -> Unit
+    onSortChange: (com.example.data.model.SortField, com.example.data.model.SortDirection) -> Unit,
+    onSetHideRecentActivity: (Boolean) -> Unit,
+    onSetGallerySubfolders: (Boolean) -> Unit,
+    onSetAudioBackground: (Boolean) -> Unit,
+    onSetPasscodePin: (String?) -> Unit,
+    onChangePassword: (String) -> Unit,
+    onDeleteAccount: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
-    Column(
+    val context = LocalContext.current
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showSortDialog by remember { mutableStateOf(false) }
+    var showPasscodeDialog by remember { mutableStateOf(false) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
+    var showInfoTitleAndBody by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(KadamBackground),
+        contentPadding = PaddingValues(bottom = 36.dp)
     ) {
-        Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Camera uploads", style = MaterialTheme.typography.titleMedium, color = KadamTextPrimary)
-                        Text("Automatically back up selected photos & videos", style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                    }
-                    Switch(
-                        checked = cameraUploadsEnabled,
-                        onCheckedChange = onToggleCameraUploads,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = KadamRed)
-                    )
-                }
-                HorizontalDivider(color = KadamDivider, modifier = Modifier.padding(vertical = 12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Default Drive grid view", style = MaterialTheme.typography.titleMedium, color = KadamTextPrimary)
-                        Text("Show folders and files as 2-column cards", style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                    }
-                    Switch(
-                        checked = isGridMode,
-                        onCheckedChange = { onToggleGridMode() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = KadamRed)
-                    )
-                }
-            }
+        item {
+            SettingsSectionHeader("Appearance")
+            SettingsActionRow(
+                title = "Colour theme",
+                subtitle = themeMode,
+                onClick = { showThemeDialog = true }
+            )
+            HorizontalDivider(color = KadamDivider)
         }
 
-        Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Supabase Cloud Backend", style = MaterialTheme.typography.titleMedium, color = KadamTextPrimary)
-                Spacer(modifier = Modifier.height(4.dp))
+        item {
+            SettingsSectionHeader("Features")
+            SettingsActionRow(
+                title = "Camera uploads",
+                subtitle = if (cameraUploadsEnabled) "On" else "Off",
+                onClick = onOpenCameraUploads
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Sync",
+                onClick = onOpenSyncs
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Chat",
+                onClick = onOpenChat
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Transfers",
+                onClick = onOpenTransfers
+            )
+            HorizontalDivider(color = KadamDivider)
+        }
+
+        item {
+            SettingsSectionHeader("Storage")
+            SettingsActionRow(
+                title = "Download location",
+                subtitle = "App private offline storage",
+                onClick = {
+                    showInfoTitleAndBody = "Download location" to
+                        "Offline files are saved securely inside Kadam Cloud's private app storage (${context.filesDir.absolutePath}/offline) so other apps cannot read them without permission."
+                }
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "File management",
+                onClick = onOpenFileManagement
+            )
+            HorizontalDivider(color = KadamDivider)
+        }
+
+        item {
+            SettingsSectionHeader("User interface")
+            SettingsActionRow(
+                title = "Customise navigation",
+                subtitle = "Default",
+                onClick = {
+                    showInfoTitleAndBody = "Navigation layout" to
+                        "Bottom navigation is set to Default: Home, Drive, Media, and Menu."
+                }
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Sorting and view mode",
+                subtitle = "${sortField.name.lowercase().replaceFirstChar { it.uppercase() }} (${sortDirection.name}) · ${if (isGridMode) "Grid" else "List"}",
+                onClick = { showSortDialog = true }
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsSwitchRow(
+                title = "Hide recent activity",
+                subtitle = "Hide recent activity in Home section.",
+                checked = hideRecentActivity,
+                onCheckedChange = onSetHideRecentActivity
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsSwitchRow(
+                title = "Gallery view in subfolders",
+                subtitle = "Images and videos from subfolders will also be included in gallery view",
+                checked = gallerySubfolders,
+                onCheckedChange = onSetGallerySubfolders
+            )
+            HorizontalDivider(color = KadamDivider)
+        }
+
+        item {
+            SettingsSectionHeader("Media")
+            SettingsSwitchRow(
+                title = "Audio files",
+                subtitle = "Playing in the background",
+                checked = audioBackground,
+                onCheckedChange = onSetAudioBackground
+            )
+            HorizontalDivider(color = KadamDivider)
+        }
+
+        item {
+            SettingsSectionHeader("Security")
+            SettingsActionRow(
+                title = "Passcode lock",
+                subtitle = if (hasPasscodeLock) "On" else "Off",
+                onClick = { showPasscodeDialog = true }
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Change password",
+                onClick = { showChangePasswordDialog = true }
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Row-Level Security & Signed URLs",
+                subtitle = if (SupabaseConfig.isConfigured) "Active · ${SupabaseConfig.url}" else "Pending Secrets configuration",
+                onClick = {
+                    showInfoTitleAndBody = "Account Security" to
+                        "All database records and storage objects in Kadam Cloud are isolated per user via Supabase Row-Level Security policies, and private files are accessed using expiring signed URLs."
+                }
+            )
+            HorizontalDivider(color = KadamDivider)
+        }
+
+        item {
+            SettingsSectionHeader("Help")
+            SettingsActionRow(
+                title = "Help Centre",
+                onClick = { showHelpDialog = true }
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Report issue",
+                onClick = {
+                    val intent = Intent(Intent.ACTION_SENDTO).apply {
+                        data = android.net.Uri.parse("mailto:")
+                        putExtra(Intent.EXTRA_SUBJECT, "Kadam Cloud Feedback (${com.example.BuildConfig.VERSION_NAME})")
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(intent, "Report issue")) }
+                        .onFailure { onShowMessage("No email app found") }
+                }
+            )
+            HorizontalDivider(color = KadamDivider)
+        }
+
+        item {
+            SettingsSectionHeader("About")
+            SettingsActionRow(
+                title = "Privacy Policy",
+                onClick = {
+                    showInfoTitleAndBody = "Privacy Policy" to
+                        "Kadam Cloud stores your files and metadata inside your private Supabase project. Files are only shared when you explicitly generate a signed share link."
+                }
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Terms of Service",
+                onClick = {
+                    showInfoTitleAndBody = "Terms of Service" to
+                        "You retain full ownership of all files, photos, videos, and folders uploaded to Kadam Cloud."
+                }
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "Backend SDK",
+                subtitle = "Supabase Auth, PostgREST & Private Storage",
+                onClick = {}
+            )
+            HorizontalDivider(color = KadamDivider)
+            SettingsActionRow(
+                title = "App version",
+                subtitle = "${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE})",
+                onClick = {}
+            )
+            HorizontalDivider(color = KadamDivider)
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showDeleteConfirm = true }
+                    .padding(horizontal = 18.dp, vertical = 18.dp)
+                    .testTag("settings_delete_account"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = if (SupabaseConfig.isConfigured) "Connected to ${SupabaseConfig.url}" else "Pending configuration in AI Studio Secrets",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (SupabaseConfig.isConfigured) KadamStorageGreen else KadamRed
+                    text = "Delete account",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = KadamRed
                 )
             }
         }
+    }
 
-        OutlinedButton(
-            onClick = onClearCache,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Clear local preview cache", color = KadamTextPrimary)
+    if (showThemeDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            containerColor = KadamSurfaceCard,
+            title = { Text("Colour theme", color = KadamTextPrimary) },
+            text = {
+                Column {
+                    listOf("Dark", "System default", "Light").forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSetThemeMode(option)
+                                    showThemeDialog = false
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = themeMode == option,
+                                onClick = {
+                                    onSetThemeMode(option)
+                                    showThemeDialog = false
+                                },
+                                colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = KadamRed)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(option, color = KadamTextPrimary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    if (showSortDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSortDialog = false },
+            containerColor = KadamSurfaceCard,
+            title = { Text("Sorting and view mode", color = KadamTextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.example.data.model.SortField.entries.forEach { field ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSortChange(field, sortDirection)
+                                    showSortDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = sortField == field,
+                                onClick = {
+                                    onSortChange(field, sortDirection)
+                                    showSortDialog = false
+                                },
+                                colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = KadamRed)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sort by ${field.name.lowercase().replaceFirstChar { it.uppercase() }}", color = KadamTextPrimary)
+                        }
+                    }
+                    HorizontalDivider(color = KadamDivider)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onToggleGridMode()
+                                showSortDialog = false
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Grid view in Drive", color = KadamTextPrimary)
+                        Switch(
+                            checked = isGridMode,
+                            onCheckedChange = {
+                                onToggleGridMode()
+                                showSortDialog = false
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = KadamRed)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showSortDialog = false }) {
+                    Text("Close", color = KadamRed)
+                }
+            }
+        )
+    }
+
+    if (showPasscodeDialog) {
+        var pinInput by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showPasscodeDialog = false },
+            containerColor = KadamSurfaceCard,
+            title = { Text(if (hasPasscodeLock) "Manage passcode lock" else "Set 4-digit passcode", color = KadamTextPrimary) },
+            text = {
+                Column {
+                    if (hasPasscodeLock) {
+                        Text(
+                            "Passcode lock is currently enabled. Enter a new 4-digit PIN to update it, or disable it below.",
+                            color = KadamTextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pinInput = it },
+                        label = { Text("4-digit PIN") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = KadamRed,
+                            unfocusedBorderColor = KadamDivider,
+                            focusedTextColor = KadamTextPrimary,
+                            unfocusedTextColor = KadamTextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (pinInput.length == 4) {
+                            onSetPasscodePin(pinInput)
+                            showPasscodeDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+                ) { Text("Save PIN") }
+            },
+            dismissButton = {
+                if (hasPasscodeLock) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        onSetPasscodePin(null)
+                        showPasscodeDialog = false
+                    }) { Text("Turn off", color = KadamRed) }
+                } else {
+                    androidx.compose.material3.TextButton(onClick = { showPasscodeDialog = false }) {
+                        Text("Cancel", color = KadamTextSecondary)
+                    }
+                }
+            }
+        )
+    }
+
+    if (showChangePasswordDialog) {
+        var newPass by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showChangePasswordDialog = false },
+            containerColor = KadamSurfaceCard,
+            title = { Text("Change password", color = KadamTextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = newPass,
+                    onValueChange = { newPass = it },
+                    label = { Text("New password (min 6 chars)") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KadamRed,
+                        unfocusedBorderColor = KadamDivider,
+                        focusedTextColor = KadamTextPrimary,
+                        unfocusedTextColor = KadamTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onChangePassword(newPass)
+                        showChangePasswordDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+                ) { Text("Update") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showChangePasswordDialog = false }) {
+                    Text("Cancel", color = KadamTextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showHelpDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showHelpDialog = false },
+            containerColor = KadamSurfaceCard,
+            title = { Text("Kadam Cloud Help Centre", color = KadamTextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("• Tap + on Home or Drive to upload files, pick photos/videos, scan documents, or create folders.", color = KadamTextSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text("• Tap ⋮ on any file to Save for offline, Share a private signed URL, Rename, Move, or Trash.", color = KadamTextSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text("• Use Drive → Syncs to link a local device folder and upload new files to Kadam Cloud.", color = KadamTextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showHelpDialog = false }) {
+                    Text("Got it", color = KadamRed)
+                }
+            }
+        )
+    }
+
+    showInfoTitleAndBody?.let { (infoTitle, infoBody) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showInfoTitleAndBody = null },
+            containerColor = KadamSurfaceCard,
+            title = { Text(infoTitle, color = KadamTextPrimary) },
+            text = { Text(infoBody, color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showInfoTitleAndBody = null }) {
+                    Text("Close", color = KadamRed)
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = KadamSurfaceCard,
+            title = { Text("Delete cloud data & log out?", color = KadamTextPrimary) },
+            text = {
+                Text(
+                    "This will permanently delete all your uploaded files and folders from Kadam Cloud storage and sign you out.",
+                    color = KadamTextSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteAccount()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+                ) { Text("Delete & Log out") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel", color = KadamTextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = KadamTextSecondary,
+        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun SettingsActionRow(
+    title: String,
+    subtitle: String? = null,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = KadamTextPrimary,
+            fontWeight = FontWeight.Normal
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = KadamTextSecondary
+            )
         }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = KadamTextPrimary,
+                fontWeight = FontWeight.Normal
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = KadamTextSecondary
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = KadamRed,
+                uncheckedThumbColor = KadamTextSecondary,
+                uncheckedTrackColor = KadamSurfaceElevated
+            )
+        )
     }
 }
 

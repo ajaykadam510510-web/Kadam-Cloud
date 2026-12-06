@@ -90,6 +90,7 @@ fun HomeScreen(
     uiState: KadamCloudUiState,
     transfers: List<TransferTask>,
     usedBytes: Long,
+    hideRecentActivity: Boolean = false,
     onSearchQueryChange: (String) -> Unit,
     onQuickFilterClick: (HomeQuickFilter) -> Unit,
     onOpenSharedItems: () -> Unit,
@@ -309,106 +310,108 @@ fun HomeScreen(
         }
 
         // Recents Section
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val sectionTitle = when (uiState.homeQuickFilter) {
-                    HomeQuickFilter.ALL -> "Recents"
-                    HomeQuickFilter.FAVOURITES -> "Favourites"
-                    HomeQuickFilter.AUDIO -> "Audio files"
-                    HomeQuickFilter.OFFLINE -> "Offline files"
-                }
-                Text(
-                    text = sectionTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = KadamTextPrimary
-                )
-                Box {
-                    IconButton(onClick = { showRecentsMenu = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "Recents options",
-                            tint = KadamTextSecondary
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showRecentsMenu,
-                        onDismissRequest = { showRecentsMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Upload files") },
-                            onClick = {
-                                showRecentsMenu = false
-                                onUploadClick()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Refresh activity") },
-                            onClick = {
-                                showRecentsMenu = false
-                                onRefresh()
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (filteredFiles.isEmpty()) {
+        if (!hideRecentActivity || uiState.homeQuickFilter != HomeQuickFilter.ALL) {
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (uiState.homeQuickFilter == HomeQuickFilter.ALL) {
-                                stringResource(R.string.recents_empty)
-                            } else {
-                                "No files match this filter yet"
-                            },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = KadamTextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "Upload",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                textDecoration = TextDecoration.Underline
-                            ),
-                            color = KadamTextPrimary,
-                            modifier = Modifier
-                                .clickable(onClick = onUploadClick)
-                                .padding(vertical = 4.dp)
-                                .testTag("recents_upload_link")
-                        )
+                    val sectionTitle = when (uiState.homeQuickFilter) {
+                        HomeQuickFilter.ALL -> "Recents"
+                        HomeQuickFilter.FAVOURITES -> "Favourites"
+                        HomeQuickFilter.AUDIO -> "Audio files"
+                        HomeQuickFilter.OFFLINE -> "Offline files"
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Image(
-                        painter = painterResource(id = R.drawable.img_recents_clock_1796537397297),
-                        contentDescription = "Recent activity illustration",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(96.dp)
-                            .clip(CircleShape)
+                    Text(
+                        text = sectionTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = KadamTextPrimary
                     )
+                    Box {
+                        IconButton(onClick = { showRecentsMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "Recents options",
+                                tint = KadamTextSecondary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showRecentsMenu,
+                            onDismissRequest = { showRecentsMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Upload files") },
+                                onClick = {
+                                    showRecentsMenu = false
+                                    onUploadClick()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Refresh activity") },
+                                onClick = {
+                                    showRecentsMenu = false
+                                    onRefresh()
+                                }
+                            )
+                        }
+                    }
                 }
             }
-        } else {
-            items(filteredFiles.take(5), key = { it.id }) { file ->
-                FileListRow(
-                    file = file,
-                    signedUrl = uiState.signedUrls[file.id],
-                    onClick = { onFileClick(file) },
-                    onMoreClick = { onFileMoreClick(file) }
-                )
+
+            if (filteredFiles.isEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (uiState.homeQuickFilter == HomeQuickFilter.ALL) {
+                                    stringResource(R.string.recents_empty)
+                                } else {
+                                    "No files match this filter yet"
+                                },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = KadamTextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Upload",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    textDecoration = TextDecoration.Underline
+                                ),
+                                color = KadamTextPrimary,
+                                modifier = Modifier
+                                    .clickable(onClick = onUploadClick)
+                                    .padding(vertical = 4.dp)
+                                    .testTag("recents_upload_link")
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Image(
+                            painter = painterResource(id = R.drawable.img_recents_clock_1796537397297),
+                            contentDescription = "Recent activity illustration",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+            } else {
+                items(filteredFiles.take(5), key = { it.id }) { file ->
+                    FileListRow(
+                        file = file,
+                        signedUrl = uiState.signedUrls[file.id],
+                        onClick = { onFileClick(file) },
+                        onMoreClick = { onFileMoreClick(file) }
+                    )
+                }
             }
         }
 
