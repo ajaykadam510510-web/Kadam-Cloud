@@ -143,6 +143,11 @@ data class TransferTask(
 enum class SortField { NAME, DATE, SIZE, TYPE }
 enum class SortDirection { ASC, DESC }
 enum class MediaTimelineGrouping { YEARS, MONTHS, ALL }
+enum class MediaGridSize(val label: String, val columns: Int) {
+    COMPACT("Compact", 4),
+    DEFAULT("Default", 3),
+    LARGE("Large", 2)
+}
 
 data class StorageBreakdown(
     val totalUsedBytes: Long = 0L,
@@ -225,3 +230,27 @@ data class AchievementRewards(
         }
 }
 
+enum class HomeSectionType(val title: String) {
+    RECENTS("Recents"),
+    CONTINUE("Continue where you left off"),
+    DO_MORE("Do more with Kadam Cloud"),
+    VIEWED_LINKS("Viewed links")
+}
+
+data class HomeCustomizationSettings(
+    val showShortcuts: Boolean = true,
+    val showMyAccount: Boolean = true,
+    val showRecents: Boolean = true,
+    val showContinue: Boolean = true,
+    val showDoMore: Boolean = true,
+    val showViewedLinks: Boolean = true,
+    val sectionOrder: List<HomeSectionType> = HomeSectionType.entries.toList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ViewedLinkRecord(
+    val id: String,
+    val title: String,
+    val url: String,
+    val viewedAtLabel: String
+)

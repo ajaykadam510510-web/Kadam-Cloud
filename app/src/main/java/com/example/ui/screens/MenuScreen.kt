@@ -87,7 +87,8 @@ enum class MenuDestination {
     SYNC_AND_BACKUP,
     CHAT_SETTINGS,
     CHATS,
-    NOTIFICATIONS
+    NOTIFICATIONS,
+    CUSTOMISE_HOME
 }
 
 @Composable

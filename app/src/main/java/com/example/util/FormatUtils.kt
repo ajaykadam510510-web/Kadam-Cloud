@@ -83,6 +83,11 @@ object FormatUtils {
         return SimpleDateFormat("MMMM yyyy", Locale.US).format(date)
     }
 
+    fun formatDayMonthYearHeader(iso: String?): String {
+        val date = parseIsoDate(iso) ?: return "Recent"
+        return SimpleDateFormat("MMMM d yyyy", Locale.US).format(date)
+    }
+
     fun formatYearHeader(iso: String?): String {
         val date = parseIsoDate(iso) ?: return "Recent"
         return SimpleDateFormat("yyyy", Locale.US).format(date)

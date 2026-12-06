@@ -14,7 +14,10 @@ import com.example.data.model.CameraUploadSettings
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatSettings
 import com.example.data.model.ChatThread
+import com.example.data.model.HomeCustomizationSettings
+import com.example.data.model.HomeSectionType
 import com.example.data.model.SyncBackupSettings
+import com.example.data.model.ViewedLinkRecord
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -74,6 +77,13 @@ class SessionStore(private val context: Context) {
         val ACH_PASS_TRIAL = booleanPreferencesKey("ach_pass_trial")
         val CHAT_THREADS_JSON = stringPreferencesKey("chat_threads_json")
         val FILE_LABELS_JSON = stringPreferencesKey("file_labels_json")
+        val HOME_SHOW_SHORTCUTS = booleanPreferencesKey("home_show_shortcuts")
+        val HOME_SHOW_MY_ACCOUNT = booleanPreferencesKey("home_show_my_account")
+        val HOME_SHOW_CONTINUE = booleanPreferencesKey("home_show_continue")
+        val HOME_SHOW_DO_MORE = booleanPreferencesKey("home_show_do_more")
+        val HOME_SHOW_VIEWED_LINKS = booleanPreferencesKey("home_show_viewed_links")
+        val HOME_SECTION_ORDER_JSON = stringPreferencesKey("home_section_order_json")
+        val VIEWED_LINKS_JSON = stringPreferencesKey("viewed_links_json")
     }
 
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
@@ -82,6 +92,12 @@ class SessionStore(private val context: Context) {
     )
     private val fileLabelsAdapter = moshi.adapter<Map<String, String>>(
         Types.newParameterizedType(Map::class.java, String::class.java, String::class.java)
+    )
+    private val stringListAdapter = moshi.adapter<List<String>>(
+        Types.newParameterizedType(List::class.java, String::class.java)
+    )
+    private val viewedLinksAdapter = moshi.adapter<List<ViewedLinkRecord>>(
+        Types.newParameterizedType(List::class.java, ViewedLinkRecord::class.java)
     )
 
     val sessionFlow: Flow<AuthSession?> = context.dataStore.data.map { prefs ->
@@ -210,6 +226,37 @@ class SessionStore(private val context: Context) {
             val raw = prefs[Keys.FILE_LABELS_JSON]
             if (raw.isNullOrBlank()) emptyMap()
             else runCatching { fileLabelsAdapter.fromJson(raw) }.getOrNull().orEmpty()
+        }
+
+    val homeCustomizationFlow: Flow<HomeCustomizationSettings> =
+        context.dataStore.data.map { prefs ->
+            val rawOrder = prefs[Keys.HOME_SECTION_ORDER_JSON]
+            val decodedOrder = if (!rawOrder.isNullOrBlank()) {
+                runCatching { stringListAdapter.fromJson(rawOrder) }
+                    .getOrNull()
+                    ?.mapNotNull { name -> HomeSectionType.entries.firstOrNull { it.name == name } }
+                    .orEmpty()
+            } else {
+                emptyList()
+            }
+            val missing = HomeSectionType.entries.filterNot { it in decodedOrder }
+            val fullOrder = (decodedOrder + missing).distinct()
+            HomeCustomizationSettings(
+                showShortcuts = prefs[Keys.HOME_SHOW_SHORTCUTS] ?: true,
+                showMyAccount = prefs[Keys.HOME_SHOW_MY_ACCOUNT] ?: true,
+                showRecents = !(prefs[Keys.HIDE_RECENT_ACTIVITY] ?: false),
+                showContinue = prefs[Keys.HOME_SHOW_CONTINUE] ?: true,
+                showDoMore = prefs[Keys.HOME_SHOW_DO_MORE] ?: true,
+                showViewedLinks = prefs[Keys.HOME_SHOW_VIEWED_LINKS] ?: true,
+                sectionOrder = fullOrder
+            )
+        }
+
+    val viewedLinksFlow: Flow<List<ViewedLinkRecord>> =
+        context.dataStore.data.map { prefs ->
+            val raw = prefs[Keys.VIEWED_LINKS_JSON]
+            if (raw.isNullOrBlank()) emptyList()
+            else runCatching { viewedLinksAdapter.fromJson(raw) }.getOrNull().orEmpty()
         }
 
     suspend fun getSession(): AuthSession? = sessionFlow.first()
@@ -480,5 +527,61 @@ class SessionStore(private val context: Context) {
             if (normalized.isBlank()) current.remove(id) else current[id] = normalized
         }
         context.dataStore.edit { it[Keys.FILE_LABELS_JSON] = fileLabelsAdapter.toJson(current) }
+    }
+
+    suspend fun setHomeShortcutsVisible(visible: Boolean) {
+        context.dataStore.edit { it[Keys.HOME_SHOW_SHORTCUTS] = visible }
+    }
+
+    suspend fun setHomeMyAccountVisible(visible: Boolean) {
+        context.dataStore.edit { it[Keys.HOME_SHOW_MY_ACCOUNT] = visible }
+    }
+
+    suspend fun setHomeContinueVisible(visible: Boolean) {
+        context.dataStore.edit { it[Keys.HOME_SHOW_CONTINUE] = visible }
+    }
+
+    suspend fun setHomeDoMoreVisible(visible: Boolean) {
+        context.dataStore.edit { it[Keys.HOME_SHOW_DO_MORE] = visible }
+    }
+
+    suspend fun setHomeViewedLinksVisible(visible: Boolean) {
+        context.dataStore.edit { it[Keys.HOME_SHOW_VIEWED_LINKS] = visible }
+    }
+
+    suspend fun setHomeSectionOrder(order: List<HomeSectionType>) {
+        context.dataStore.edit {
+            it[Keys.HOME_SECTION_ORDER_JSON] = stringListAdapter.toJson(order.map { s -> s.name })
+        }
+    }
+
+    suspend fun resetHomeCustomization() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.HOME_SHOW_SHORTCUTS] = true
+            prefs[Keys.HOME_SHOW_MY_ACCOUNT] = true
+            prefs[Keys.HIDE_RECENT_ACTIVITY] = false
+            prefs[Keys.HOME_SHOW_CONTINUE] = true
+            prefs[Keys.HOME_SHOW_DO_MORE] = true
+            prefs[Keys.HOME_SHOW_VIEWED_LINKS] = true
+            prefs[Keys.HOME_SECTION_ORDER_JSON] = stringListAdapter.toJson(HomeSectionType.entries.map { it.name })
+        }
+    }
+
+    suspend fun recordViewedLink(title: String, url: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        val cleanTitle = title.trim().ifBlank { cleanUrl }
+        val nowLabel = java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        val existing = viewedLinksFlow.first().filterNot { it.url == cleanUrl }
+        val updated = (listOf(
+            ViewedLinkRecord(
+                id = java.util.UUID.randomUUID().toString(),
+                title = cleanTitle,
+                url = cleanUrl,
+                viewedAtLabel = nowLabel
+            )
+        ) + existing).take(15)
+        context.dataStore.edit { it[Keys.VIEWED_LINKS_JSON] = viewedLinksAdapter.toJson(updated) }
     }
 }

@@ -99,8 +99,12 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.CloudFile
 import com.example.data.model.MediaAlbum
+import com.example.data.model.MediaGridSize
 import com.example.data.model.MediaTimelineGrouping
 import com.example.data.model.SortDirection
+import com.example.data.model.TransferStatus
+import com.example.data.model.TransferTask
+import com.example.data.model.TransferType
 import com.example.ui.KadamCloudUiState
 import com.example.ui.components.FileListRow
 import com.example.ui.theme.KadamBackground
@@ -124,11 +128,13 @@ import com.example.util.VideoSortField
 @Composable
 fun MediaScreen(
     uiState: KadamCloudUiState,
+    transfers: List<TransferTask> = emptyList(),
     fileLabels: Map<String, String> = emptyMap(),
     cameraUploadsEnabled: Boolean,
     hideCameraBanner: Boolean,
     gallerySubfolders: Boolean = true,
     onEnableCameraUploads: () -> Unit,
+    onOpenCameraUploadsSettings: () -> Unit = onEnableCameraUploads,
     onDismissCameraBanner: () -> Unit,
     onPickMediaToUpload: () -> Unit,
     onGroupingChange: (MediaTimelineGrouping) -> Unit,
@@ -136,18 +142,25 @@ fun MediaScreen(
     onFileClick: (CloudFile) -> Unit,
     onFileMoreClick: (CloudFile) -> Unit,
     onCreateAlbum: (String, String) -> Unit,
+    onCancelTransfer: (String) -> Unit = {},
+    onRetryTransfer: (String) -> Unit = {},
+    onClearCompletedTransfers: () -> Unit = {},
     onBatchDownload: (List<CloudFile>) -> Unit = {},
     onBatchShare: (List<CloudFile>) -> Unit = {},
     onBatchSendToChat: (List<CloudFile>) -> Unit = {},
     onBatchMove: (List<CloudFile>) -> Unit = {},
     onBatchToggleFavourite: (List<CloudFile>, Boolean) -> Unit = { _, _ -> },
     onBatchLabel: (List<CloudFile>) -> Unit = {},
-    onSelectionModeChange: (Boolean) -> Unit = {}
+    onSelectionModeChange: (Boolean) -> Unit = {},
+    onOverlayScreenChange: (Boolean) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSearch by remember { mutableStateOf(false) }
+    var showProgressScreen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showTopMenu by remember { mutableStateOf(false) }
+    var gridSize by remember { mutableStateOf(MediaGridSize.DEFAULT) }
+    var gridMenuHeaderKey by remember { mutableStateOf<String?>(null) }
     var showCreateAlbumDialog by remember { mutableStateOf(false) }
     var createKind by remember { mutableStateOf("album") }
     var selectedAlbum by remember { mutableStateOf<MediaAlbum?>(null) }
@@ -200,11 +213,26 @@ fun MediaScreen(
         onSelectionModeChange(isSelectionMode)
     }
 
-    val mediaFiles = remember(uiState.activeFiles, searchQuery, gallerySubfolders) {
-        val base = uiState.activeFiles.filter {
+    LaunchedEffect(showSearch, showProgressScreen) {
+        onOverlayScreenChange(showSearch || showProgressScreen)
+    }
+
+    val allMediaBase = remember(uiState.activeFiles, gallerySubfolders) {
+        uiState.activeFiles.filter {
             (it.category == "image" || it.category == "video") && (gallerySubfolders || it.folderId == null)
         }
-        if (searchQuery.isBlank()) base else base.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    }
+    val mediaFiles = remember(allMediaBase, searchQuery) {
+        if (searchQuery.isBlank()) allMediaBase
+        else allMediaBase.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    }
+    val uploadTransfers = remember(transfers) {
+        transfers.filter { it.type == TransferType.UPLOAD }
+    }
+    val activeUploadTransfers = remember(uploadTransfers) {
+        uploadTransfers.filter {
+            it.status == TransferStatus.IN_PROGRESS || it.status == TransferStatus.QUEUED
+        }
     }
     val allVideos = remember(mediaFiles) { mediaFiles.filter { it.category == "video" } }
     val filteredVideos = remember(allVideos, locationFilterKey, durationFilter, videoSortField, videoSortDir) {
@@ -238,6 +266,46 @@ fun MediaScreen(
         MediaFilterUtils.LOCATION_ALL -> "All locations"
         MediaFilterUtils.LOCATION_ROOT -> "Cloud drive"
         else -> folderNameMap[locationFilterKey] ?: "Folder"
+    }
+
+    if (showProgressScreen) {
+        MediaUploadProgressScreen(
+            uploadTransfers = uploadTransfers,
+            onBack = { showProgressScreen = false },
+            onOpenCameraUploadsSettings = {
+                showProgressScreen = false
+                onOpenCameraUploadsSettings()
+            },
+            onPickMediaToUpload = onPickMediaToUpload,
+            onCancelTransfer = onCancelTransfer,
+            onRetryTransfer = onRetryTransfer,
+            onClearCompleted = onClearCompletedTransfers
+        )
+        return
+    }
+
+    if (showSearch && !isSelectionMode) {
+        MediaSearchFullScreen(
+            query = searchQuery,
+            allMediaFiles = allMediaBase,
+            albums = uiState.albums,
+            albumItems = uiState.albumItems,
+            signedUrls = uiState.signedUrls,
+            onQueryChange = { searchQuery = it },
+            onBack = {
+                showSearch = false
+                searchQuery = ""
+            },
+            onEnsureSignedUrl = onEnsureSignedUrl,
+            onFileClick = onFileClick,
+            onAlbumClick = { album ->
+                showSearch = false
+                searchQuery = ""
+                selectedTab = if (album.kind == "playlist") 3 else 1
+                selectedAlbum = album
+            }
+        )
+        return
     }
 
     Box(
@@ -304,11 +372,21 @@ fun MediaScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = stringResource(R.string.nav_media),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = KadamTextPrimary
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.nav_media),
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = KadamTextPrimary
+                        )
+                        if (activeUploadTransfers.isNotEmpty()) {
+                            Text(
+                                text = "Uploading: ${activeUploadTransfers.size} ${if (activeUploadTransfers.size == 1) "item" else "items"} left",
+                                fontSize = 13.5.sp,
+                                color = KadamTextSecondary,
+                                modifier = Modifier.testTag("media_uploading_subtitle")
+                            )
+                        }
+                    }
                     Row {
                         IconButton(
                             onClick = { showRecentMediaSheet = true },
@@ -321,17 +399,22 @@ fun MediaScreen(
                             )
                         }
                         IconButton(
-                            onClick = onPickMediaToUpload,
+                            onClick = {
+                                if (activeUploadTransfers.isNotEmpty()) {
+                                    showProgressScreen = true
+                                } else {
+                                    onPickMediaToUpload()
+                                }
+                            },
                             modifier = Modifier.testTag("media_upload_icon")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CloudUpload,
-                                contentDescription = "Upload media",
-                                tint = if (cameraUploadsEnabled) KadamStorageGreen else KadamTextPrimary
+                            MediaCameraUploadTopIcon(
+                                cameraUploadsEnabled = cameraUploadsEnabled,
+                                activeUploadsCount = activeUploadTransfers.size
                             )
                         }
                         IconButton(
-                            onClick = { showSearch = !showSearch },
+                            onClick = { showSearch = true },
                             modifier = Modifier.testTag("media_search_icon")
                         ) {
                             Icon(
@@ -364,6 +447,13 @@ fun MediaScreen(
                                     onClick = {
                                         showTopMenu = false
                                         onPickMediaToUpload()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Upload progress") },
+                                    onClick = {
+                                        showTopMenu = false
+                                        showProgressScreen = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -438,35 +528,6 @@ fun MediaScreen(
                 }
             }
 
-            if (showSearch && !isSelectionMode) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search photos and videos...", color = KadamTextSecondary) },
-                    singleLine = true,
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            searchQuery = ""
-                            showSearch = false
-                        }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = KadamTextSecondary)
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = KadamRed,
-                        unfocusedBorderColor = KadamDivider,
-                        focusedContainerColor = KadamSurfaceCard,
-                        unfocusedContainerColor = KadamSurfaceCard,
-                        focusedTextColor = KadamTextPrimary,
-                        unfocusedTextColor = KadamTextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-
             when (selectedTab) {
                 0 -> {
                     // Timeline Tab
@@ -532,14 +593,17 @@ fun MediaScreen(
                                 MediaTimelineGrouping.YEARS -> mediaFiles.groupBy {
                                     FormatUtils.formatYearHeader(it.createdAt)
                                 }
-                                MediaTimelineGrouping.MONTHS, MediaTimelineGrouping.ALL -> mediaFiles.groupBy {
+                                MediaTimelineGrouping.MONTHS -> mediaFiles.groupBy {
                                     FormatUtils.formatMonthYearHeader(it.createdAt)
+                                }
+                                MediaTimelineGrouping.ALL -> mediaFiles.groupBy {
+                                    FormatUtils.formatDayMonthYearHeader(it.createdAt)
                                 }
                             }
                         }
 
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
+                            columns = GridCells.Fixed(gridSize.columns),
                             contentPadding = PaddingValues(bottom = 110.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -547,7 +611,7 @@ fun MediaScreen(
                         ) {
                             grouped.forEach { (header, groupItems) ->
                                 val allGroupSelected = groupItems.isNotEmpty() && groupItems.all { it.id in selectedFileIds }
-                                item(span = { GridItemSpan(3) }) {
+                                item(span = { GridItemSpan(gridSize.columns) }) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -572,21 +636,52 @@ fun MediaScreen(
                                                 color = KadamTextPrimary
                                             )
                                         }
-                                        Icon(
-                                            imageVector = Icons.Filled.GridView,
-                                            contentDescription = "Cycle grouping",
-                                            tint = KadamTextSecondary,
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .clickable {
-                                                    val next = when (uiState.mediaGrouping) {
-                                                        MediaTimelineGrouping.ALL -> MediaTimelineGrouping.MONTHS
-                                                        MediaTimelineGrouping.MONTHS -> MediaTimelineGrouping.YEARS
-                                                        MediaTimelineGrouping.YEARS -> MediaTimelineGrouping.ALL
-                                                    }
-                                                    onGroupingChange(next)
+                                        Box {
+                                            Icon(
+                                                imageVector = Icons.Filled.GridView,
+                                                contentDescription = "Grid size",
+                                                tint = KadamTextSecondary,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .clickable { gridMenuHeaderKey = header }
+                                                    .testTag("media_grid_size_button")
+                                            )
+                                            DropdownMenu(
+                                                expanded = gridMenuHeaderKey == header,
+                                                onDismissRequest = { gridMenuHeaderKey = null }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "Grid size",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = KadamTextSecondary
+                                                        )
+                                                    },
+                                                    enabled = false,
+                                                    onClick = {}
+                                                )
+                                                MediaGridSize.entries.forEach { option ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(option.label) },
+                                                        leadingIcon = {
+                                                            if (gridSize == option) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Check,
+                                                                    contentDescription = null,
+                                                                    tint = KadamTextPrimary,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            gridSize = option
+                                                            gridMenuHeaderKey = null
+                                                        }
+                                                    )
                                                 }
-                                        )
+                                            }
+                                        }
                                     }
                                 }
                                 items(groupItems, key = { it.id }) { media ->

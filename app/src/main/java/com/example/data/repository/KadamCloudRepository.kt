@@ -23,6 +23,8 @@ import com.example.data.model.ChatThread
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.ContactItem
+import com.example.data.model.HomeCustomizationSettings
+import com.example.data.model.HomeSectionType
 import com.example.data.model.MediaAlbum
 import com.example.data.model.SharedLink
 import com.example.data.model.StorageBreakdown
@@ -32,6 +34,7 @@ import com.example.data.model.TransferStatus
 import com.example.data.model.TransferTask
 import com.example.data.model.TransferType
 import com.example.data.model.UserProfile
+import com.example.data.model.ViewedLinkRecord
 import com.example.data.remote.StoragePathUtils
 import com.example.data.remote.SupabaseApiClient
 import com.example.data.remote.SupabaseConfig
@@ -106,6 +109,8 @@ class KadamCloudRepository(
     val achievementRewardsFlow: Flow<AchievementRewards> = sessionStore.achievementRewardsFlow
     val chatThreadsFlow: Flow<List<ChatThread>> = sessionStore.chatThreadsFlow
     val fileLabelsFlow: Flow<Map<String, String>> = sessionStore.fileLabelsFlow
+    val homeCustomizationFlow: Flow<HomeCustomizationSettings> = sessionStore.homeCustomizationFlow
+    val viewedLinksFlow: Flow<List<ViewedLinkRecord>> = sessionStore.viewedLinksFlow
 
     suspend fun incrementAchievementInvite() = sessionStore.incrementAchievementInvite()
     suspend fun startVpnTrialReward() = sessionStore.startVpnTrialReward()
@@ -117,6 +122,14 @@ class KadamCloudRepository(
     suspend fun clearChatThread(threadId: String) = sessionStore.clearChatThread(threadId)
     suspend fun setFileLabels(fileIds: Collection<String>, label: String?) =
         sessionStore.setFileLabels(fileIds, label)
+    suspend fun setHomeShortcutsVisible(visible: Boolean) = sessionStore.setHomeShortcutsVisible(visible)
+    suspend fun setHomeMyAccountVisible(visible: Boolean) = sessionStore.setHomeMyAccountVisible(visible)
+    suspend fun setHomeContinueVisible(visible: Boolean) = sessionStore.setHomeContinueVisible(visible)
+    suspend fun setHomeDoMoreVisible(visible: Boolean) = sessionStore.setHomeDoMoreVisible(visible)
+    suspend fun setHomeViewedLinksVisible(visible: Boolean) = sessionStore.setHomeViewedLinksVisible(visible)
+    suspend fun setHomeSectionOrder(order: List<HomeSectionType>) = sessionStore.setHomeSectionOrder(order)
+    suspend fun resetHomeCustomization() = sessionStore.resetHomeCustomization()
+    suspend fun recordViewedLink(title: String, url: String) = sessionStore.recordViewedLink(title, url)
 
     suspend fun setCameraUploadsEnabled(enabled: Boolean) = sessionStore.setCameraUploadsEnabled(enabled)
     suspend fun setSyncConnectionType(type: String) = sessionStore.setSyncConnectionType(type)
@@ -743,6 +756,66 @@ class KadamCloudRepository(
         return Result.success(toUpload.size)
     }
 
+    suspend fun uploadFolderTree(
+        treeUri: Uri,
+        rootFolderName: String,
+        targetParentFolderId: String?,
+        onFolderCreated: (CloudFolder) -> Unit,
+        onFileUploaded: (CloudFile) -> Unit
+    ): Result<Int> {
+        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("Cannot access selected folder"))
+        val topFolder = createFolder(rootFolderName.ifBlank { "Uploaded folder" }, targetParentFolderId)
+            .getOrElse { return Result.failure(it) }
+        onFolderCreated(topFolder)
+
+        var queuedCount = 0
+        suspend fun walkDirectory(dirDocId: String, cloudParentId: String) {
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirDocId)
+            val subdirs = mutableListOf<Pair<String, String>>()
+            val files = mutableListOf<Pair<Uri, String>>()
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val docId = if (idCol >= 0) cursor.getString(idCol) else null
+                    val name = if (nameCol >= 0) cursor.getString(nameCol) else null
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "" else ""
+                    if (docId.isNullOrBlank() || name.isNullOrBlank()) continue
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        subdirs.add(docId to name)
+                    } else {
+                        files.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, docId) to name)
+                    }
+                }
+            }
+            files.forEach { (fileUri, name) ->
+                enqueueUpload(fileUri, cloudParentId, overrideFileName = name, onSuccess = onFileUploaded)
+                queuedCount++
+            }
+            for ((subDocId, subName) in subdirs) {
+                createFolder(subName, cloudParentId).onSuccess { subCloud ->
+                    onFolderCreated(subCloud)
+                    walkDirectory(subDocId, subCloud.id)
+                }
+            }
+        }
+
+        walkDirectory(treeDocId, topFolder.id)
+        return Result.success(queuedCount)
+    }
+
     // ========================================================================
     // Uploads & Downloads with Live Progress, Cancellation & Retry
     // ========================================================================
@@ -998,15 +1071,23 @@ class KadamCloudRepository(
     private fun readUriMetadata(uri: Uri, overrideName: String?): UriMeta {
         var name = overrideName ?: "file_${System.currentTimeMillis()}"
         var size = 0L
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (overrideName == null && nameIdx >= 0) {
-                    name = cursor.getString(nameIdx) ?: name
-                }
-                if (sizeIdx >= 0) {
-                    size = cursor.getLong(sizeIdx)
+        if (uri.scheme == "file") {
+            uri.path?.let { path ->
+                val f = File(path)
+                if (overrideName == null) name = f.name
+                if (f.exists()) size = f.length()
+            }
+        } else {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (overrideName == null && nameIdx >= 0) {
+                        name = cursor.getString(nameIdx) ?: name
+                    }
+                    if (sizeIdx >= 0) {
+                        size = cursor.getLong(sizeIdx)
+                    }
                 }
             }
         }

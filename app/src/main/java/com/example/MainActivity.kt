@@ -83,6 +83,9 @@ import com.example.ui.screens.MenuDestination
 import com.example.ui.screens.MenuDetailHost
 import com.example.ui.screens.MenuScreen
 import com.example.ui.screens.MoveToFolderModal
+import com.example.ui.screens.NewChatModal
+import com.example.ui.screens.NewTextFileModal
+import com.example.ui.screens.OpenLinkModal
 import com.example.ui.screens.ProOnlyFeatureModal
 import com.example.ui.screens.SendToChatModal
 import com.example.ui.screens.ShareLinkResultModal
@@ -222,10 +225,13 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     val achievementRewards by vm.achievementRewards.collectAsStateWithLifecycle()
     val chatThreads by vm.chatThreads.collectAsStateWithLifecycle()
     val fileLabels by vm.fileLabels.collectAsStateWithLifecycle()
+    val homeCustomization by vm.homeCustomization.collectAsStateWithLifecycle()
+    val viewedLinks by vm.viewedLinks.collectAsStateWithLifecycle()
 
     var bottomTab by remember { mutableIntStateOf(0) } // 0: Home, 1: Drive, 2: Media, 3: Menu
     var driveSubTab by remember { mutableIntStateOf(0) } // 0: Cloud drive, 1: Syncs
     var isMediaSelectionMode by remember { mutableStateOf(false) }
+    var isMediaOverlayOpen by remember { mutableStateOf(false) }
     var menuBackStack by remember { mutableStateOf<List<MenuDestination>>(emptyList()) }
     val activeMenuDestination = menuBackStack.lastOrNull()
 
@@ -240,6 +246,9 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     var showCreateSheet by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showCreateAlbumDialog by remember { mutableStateOf(false) }
+    var showNewTextFileDialog by remember { mutableStateOf(false) }
+    var showOpenLinkDialog by remember { mutableStateOf(false) }
+    var showNewChatDialog by remember { mutableStateOf(false) }
     var selectedFileForSheet by remember { mutableStateOf<CloudFile?>(null) }
     var selectedFolderForSheet by remember { mutableStateOf<CloudFolder?>(null) }
     var renameTargetFile by remember { mutableStateOf<CloudFile?>(null) }
@@ -281,8 +290,25 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
         context.startActivity(Intent.createChooser(shareIntent, "Share $title"))
     }
 
+    fun openWebOrShareLink(rawUrl: String, title: String? = null) {
+        val normalized = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+            rawUrl
+        } else {
+            "https://$rawUrl"
+        }
+        val label = title ?: Uri.parse(normalized).host ?: normalized
+        vm.recordViewedLink(label, normalized)
+        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(normalized))
+        runCatching {
+            context.startActivity(viewIntent)
+        }.onFailure {
+            vm.showMessage("Link saved to Viewed links")
+        }
+    }
+
     var pendingScanUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingTreeTarget by remember { mutableStateOf("sync") } // "sync", "camera_local", "camera_secondary"
+    var pendingCaptureIsPhoto by remember { mutableStateOf(false) }
+    var pendingTreeTarget by remember { mutableStateOf("sync") } // "sync", "backup", "upload_folder", "camera_local", "camera_secondary"
     var pendingMediaFromCamera by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -329,9 +355,14 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     ) { success ->
         val uri = pendingScanUri
         if (success && uri != null) {
-            vm.uploadCameraScan(uri)
+            if (pendingCaptureIsPhoto) {
+                vm.uploadUris(listOf(uri))
+            } else {
+                vm.uploadCameraScan(uri)
+            }
         }
         pendingScanUri = null
+        pendingCaptureIsPhoto = false
     }
 
     val syncFolderPickerLauncher = rememberLauncherForActivityResult(
@@ -369,16 +400,33 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             when (pendingTreeTarget) {
                 "camera_local" -> vm.setCameraLocalFolder(treeUri.toString(), resolvedPath)
                 "camera_secondary" -> vm.setCameraSecondaryFolder(treeUri.toString(), resolvedPath)
+                "upload_folder" -> vm.uploadFolderTree(treeUri, localName)
+                "backup" -> {
+                    vm.addNewBackup(treeUri.toString(), localName)
+                    bottomTab = 1
+                    driveSubTab = 1
+                }
                 else -> {
                     val currentCloudFolder = uiState.activeFolders.firstOrNull { it.id == uiState.currentFolderId }
                     vm.addSyncConfig(treeUri.toString(), localName, currentCloudFolder)
+                    bottomTab = 1
+                    driveSubTab = 1
                 }
             }
         }
     }
 
     fun launchDocScanner() {
+        pendingCaptureIsPhoto = false
         val tempFile = File(context.cacheDir, "scan_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
+        pendingScanUri = uri
+        cameraScanLauncher.launch(uri)
+    }
+
+    fun launchCameraCapture() {
+        pendingCaptureIsPhoto = true
+        val tempFile = File(context.cacheDir, "photo_${System.currentTimeMillis()}.jpg")
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
         pendingScanUri = uri
         cameraScanLauncher.launch(uri)
@@ -543,6 +591,12 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 bottomTab = 1
                 driveSubTab = 1
             },
+            homeCustomization = homeCustomization,
+            onSetHomeShortcutsVisible = vm::setHomeShortcutsVisible,
+            onSetHomeMyAccountVisible = vm::setHomeMyAccountVisible,
+            onSetHomeSectionVisible = vm::setHomeSectionVisible,
+            onReorderHomeSections = vm::setHomeSectionOrder,
+            onResetHomeCustomization = vm::resetHomeCustomization,
             onShowMessage = vm::showMessage
         )
             }
@@ -573,11 +627,14 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 }
             },
             bottomBar = {
-                if (!(bottomTab == 2 && isMediaSelectionMode)) {
+                if (!(bottomTab == 2 && (isMediaSelectionMode || isMediaOverlayOpen))) {
                     KadamBottomNavigationBar(
                         selectedTab = bottomTab,
                         onSelectTab = {
-                            if (it != 2) isMediaSelectionMode = false
+                            if (it != 2) {
+                                isMediaSelectionMode = false
+                                isMediaOverlayOpen = false
+                            }
                             bottomTab = it
                         }
                     )
@@ -595,10 +652,17 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         transfers = transfers,
                         usedBytes = storageBreakdown.totalUsedBytes,
                         hideRecentActivity = hideRecentActivity,
+                        homeCustomization = homeCustomization,
+                        viewedLinks = viewedLinks,
                         fileLabels = fileLabels,
                         onSearchQueryChange = vm::setSearchQuery,
                         onQuickFilterClick = vm::setHomeQuickFilter,
+                        onOpenCustomiseHome = { pushMenuDestination(MenuDestination.CUSTOMISE_HOME) },
+                        onSetHideRecentActivity = vm::setHideRecentActivity,
+                        onOpenChats = { pushMenuDestination(MenuDestination.CHATS) },
                         onOpenSharedItems = { pushMenuDestination(MenuDestination.SHARED_ITEMS) },
+                        onOpenLinkClick = { showOpenLinkDialog = true },
+                        onOpenViewedLink = { record -> openWebOrShareLink(record.url, record.title) },
                         onOpenStorage = { pushMenuDestination(MenuDestination.STORAGE) },
                         onUploadClick = { filePickerLauncher.launch(arrayOf("*/*")) },
                         onFileClick = vm::openPreview,
@@ -647,11 +711,15 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                     )
                     2 -> MediaScreen(
                         uiState = uiState,
+                        transfers = transfers,
                         fileLabels = fileLabels,
                         cameraUploadsEnabled = cameraUploadsEnabled,
                         hideCameraBanner = hideCameraBanner,
                         gallerySubfolders = gallerySubfolders,
                         onEnableCameraUploads = {
+                            pushMenuDestination(MenuDestination.CAMERA_UPLOADS)
+                        },
+                        onOpenCameraUploadsSettings = {
                             pushMenuDestination(MenuDestination.CAMERA_UPLOADS)
                         },
                         onDismissCameraBanner = vm::dismissCameraBanner,
@@ -669,6 +737,9 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         onFileClick = vm::openPreview,
                         onFileMoreClick = { selectedFileForSheet = it },
                         onCreateAlbum = { name, kind -> vm.createAlbum(name, kind) },
+                        onCancelTransfer = vm::cancelTransfer,
+                        onRetryTransfer = vm::retryTransfer,
+                        onClearCompletedTransfers = vm::clearCompletedTransfers,
                         onBatchDownload = vm::downloadFilesBatch,
                         onBatchShare = { files ->
                             vm.shareMultipleFiles(files) { links ->
@@ -681,7 +752,8 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         onBatchMove = { files -> moveTargetFiles = files },
                         onBatchToggleFavourite = vm::setFilesFavourite,
                         onBatchLabel = { files -> labelTargetFiles = files },
-                        onSelectionModeChange = { isMediaSelectionMode = it }
+                        onSelectionModeChange = { isMediaSelectionMode = it },
+                        onOverlayScreenChange = { isMediaOverlayOpen = it }
                     )
                     3 -> MenuScreen(
                         uiState = uiState,
@@ -699,16 +771,59 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     // Bottom Sheets & Dialogs
     if (showCreateSheet) {
         CreateAndUploadSheet(
+            showCreateFolderOption = (bottomTab == 1),
             onDismiss = { showCreateSheet = false },
             onUploadFiles = { filePickerLauncher.launch(arrayOf("*/*")) },
-            onUploadMedia = {
-                pendingMediaFromCamera = false
-                mediaPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                )
+            onUploadFolder = {
+                pendingTreeTarget = "upload_folder"
+                syncFolderPickerLauncher.launch(null)
             },
+            onCreateFolder = { showCreateFolderDialog = true },
             onScanDoc = { launchDocScanner() },
-            onCreateFolder = { showCreateFolderDialog = true }
+            onCapture = { launchCameraCapture() },
+            onNewTextFile = { showNewTextFileDialog = true },
+            onOpenLink = { showOpenLinkDialog = true },
+            onAddNewSync = {
+                pendingTreeTarget = "sync"
+                syncFolderPickerLauncher.launch(null)
+            },
+            onAddNewBackup = {
+                pendingTreeTarget = "backup"
+                syncFolderPickerLauncher.launch(null)
+            },
+            onNewChat = { showNewChatDialog = true }
+        )
+    }
+
+    if (showNewTextFileDialog) {
+        NewTextFileModal(
+            onDismiss = { showNewTextFileDialog = false },
+            onCreate = { fileName, content ->
+                showNewTextFileDialog = false
+                vm.createNewTextFile(fileName, content)
+            }
+        )
+    }
+
+    if (showOpenLinkDialog) {
+        OpenLinkModal(
+            onDismiss = { showOpenLinkDialog = false },
+            onOpenUrl = { url ->
+                showOpenLinkDialog = false
+                openWebOrShareLink(url)
+            }
+        )
+    }
+
+    if (showNewChatDialog) {
+        NewChatModal(
+            contacts = uiState.contacts,
+            onDismiss = { showNewChatDialog = false },
+            onStartChat = { name, email ->
+                showNewChatDialog = false
+                vm.startNewChat(name, email)
+                pushMenuDestination(MenuDestination.CHATS)
+            }
         )
     }
 

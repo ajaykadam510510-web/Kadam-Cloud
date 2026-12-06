@@ -23,6 +23,11 @@ class FormatUtilsTest {
     }
 
     @Test
+    fun formatDayMonthYearHeader_formatsDayMonthYear() {
+        assertEquals("August 29 2026", FormatUtils.formatDayMonthYearHeader("2026-08-29T10:00:00Z"))
+    }
+
+    @Test
     fun inferCategory_mapsMimeAndExtensions() {
         assertEquals("image", FormatUtils.inferCategory("image/jpeg", "photo.jpg"))
         assertEquals("video", FormatUtils.inferCategory("video/mp4", "video.mp4"))

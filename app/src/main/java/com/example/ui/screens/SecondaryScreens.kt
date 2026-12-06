@@ -75,6 +75,8 @@ import com.example.data.model.ChatSettings
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.ContactItem
+import com.example.data.model.HomeCustomizationSettings
+import com.example.data.model.HomeSectionType
 import com.example.data.model.SharedLink
 import com.example.data.model.StorageBreakdown
 import com.example.data.model.SyncBackupSettings
@@ -196,6 +198,12 @@ fun MenuDetailHost(
     onStartContactChat: (ContactItem) -> Unit = {},
     onClearChatThread: (String) -> Unit = {},
     onOpenDriveSyncs: () -> Unit = {},
+    homeCustomization: HomeCustomizationSettings = HomeCustomizationSettings(),
+    onSetHomeShortcutsVisible: (Boolean) -> Unit = {},
+    onSetHomeMyAccountVisible: (Boolean) -> Unit = {},
+    onSetHomeSectionVisible: (HomeSectionType, Boolean) -> Unit = { _, _ -> },
+    onReorderHomeSections: (List<HomeSectionType>) -> Unit = {},
+    onResetHomeCustomization: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -320,6 +328,18 @@ fun MenuDetailHost(
             )
             return
         }
+        MenuDestination.CUSTOMISE_HOME -> {
+            CustomiseHomeScreen(
+                settings = homeCustomization,
+                onBack = onBack,
+                onSetShortcutsVisible = onSetHomeShortcutsVisible,
+                onSetMyAccountVisible = onSetHomeMyAccountVisible,
+                onSetSectionVisible = onSetHomeSectionVisible,
+                onReorderSections = onReorderHomeSections,
+                onResetDefault = onResetHomeCustomization
+            )
+            return
+        }
         else -> Unit
     }
 
@@ -342,6 +362,7 @@ fun MenuDetailHost(
         MenuDestination.CHAT_SETTINGS -> "Chat"
         MenuDestination.CHATS -> "Chats"
         MenuDestination.NOTIFICATIONS -> "Activity"
+        MenuDestination.CUSTOMISE_HOME -> "Customise Home"
     }
 
     Column(
@@ -486,7 +507,8 @@ fun MenuDetailHost(
             MenuDestination.DEVICE_CENTRE,
             MenuDestination.TRANSFERS,
             MenuDestination.FAVOURITES,
-            MenuDestination.CHATS -> Unit
+            MenuDestination.CHATS,
+            MenuDestination.CUSTOMISE_HOME -> Unit
             MenuDestination.UPGRADE -> UpgradePlanDetailView(storageBreakdown)
             MenuDestination.NOTIFICATIONS -> NotificationsDetailView(transfers, uiState.sharedLinks)
         }

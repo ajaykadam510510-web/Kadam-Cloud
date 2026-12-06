@@ -51,18 +51,27 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.DriveFolderUpload
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Quickreply
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -108,6 +117,7 @@ import coil.compose.AsyncImage
 import com.example.data.model.ChatThread
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
+import com.example.data.model.ContactItem
 import com.example.data.model.MediaAlbum
 import com.example.data.model.SharedLink
 import com.example.ui.components.FileThumbnailOrIcon
@@ -133,29 +143,91 @@ import java.net.URL
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateAndUploadSheet(
+    showCreateFolderOption: Boolean = false,
     onDismiss: () -> Unit,
     onUploadFiles: () -> Unit,
-    onUploadMedia: () -> Unit,
+    onUploadFolder: () -> Unit,
+    onCreateFolder: () -> Unit,
     onScanDoc: () -> Unit,
-    onCreateFolder: () -> Unit
+    onCapture: () -> Unit,
+    onNewTextFile: () -> Unit,
+    onOpenLink: () -> Unit,
+    onAddNewSync: () -> Unit,
+    onAddNewBackup: () -> Unit,
+    onNewChat: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = KadamSurface
+        containerColor = KadamSurface,
+        dragHandle = null
     ) {
-        Column(modifier = Modifier.padding(bottom = 28.dp)) {
-            Text(
-                text = "Add to Kadam Cloud",
-                style = MaterialTheme.typography.titleLarge,
-                color = KadamTextPrimary,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-            )
-            SheetOptionRow(Icons.Filled.UploadFile, "Upload files", onClick = { onDismiss(); onUploadFiles() })
-            SheetOptionRow(Icons.Filled.PhotoLibrary, "Upload photos & videos", onClick = { onDismiss(); onUploadMedia() })
-            SheetOptionRow(Icons.Filled.DocumentScanner, "Scan document", onClick = { onDismiss(); onScanDoc() })
-            SheetOptionRow(Icons.Filled.CreateNewFolder, "Create folder", onClick = { onDismiss(); onCreateFolder() })
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(top = 12.dp, bottom = 24.dp)
+        ) {
+            SheetSectionTitle("Upload")
+            SheetOptionRow(Icons.Outlined.UploadFile, "Upload files") {
+                onDismiss()
+                onUploadFiles()
+            }
+            SheetOptionRow(Icons.Outlined.DriveFolderUpload, "Upload folder") {
+                onDismiss()
+                onUploadFolder()
+            }
+            if (showCreateFolderOption) {
+                SheetOptionRow(Icons.Outlined.CreateNewFolder, "New folder") {
+                    onDismiss()
+                    onCreateFolder()
+                }
+            }
+            SheetOptionRow(Icons.Outlined.DocumentScanner, "Scan document") {
+                onDismiss()
+                onScanDoc()
+            }
+            SheetOptionRow(Icons.Outlined.PhotoCamera, "Capture") {
+                onDismiss()
+                onCapture()
+            }
+            SheetOptionRow(Icons.Outlined.NoteAdd, "New text file") {
+                onDismiss()
+                onNewTextFile()
+            }
+            SheetOptionRow(Icons.Outlined.Link, "Open link") {
+                onDismiss()
+                onOpenLink()
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            SheetSectionTitle("Sync")
+            SheetOptionRow(Icons.Rounded.Sync, "Add new sync") {
+                onDismiss()
+                onAddNewSync()
+            }
+            SheetOptionRow(Icons.Outlined.Storage, "Add new backup") {
+                onDismiss()
+                onAddNewBackup()
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            SheetSectionTitle("Chat")
+            SheetOptionRow(Icons.Outlined.ChatBubbleOutline, "New chat") {
+                onDismiss()
+                onNewChat()
+            }
         }
     }
+}
+
+@Composable
+private fun SheetSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.bodyMedium,
+        color = KadamTextSecondary,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -434,6 +506,178 @@ fun TextInputModal(
                 onClick = { if (text.isNotBlank()) onConfirm(text.trim()) },
                 colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
             ) { Text(confirmLabel) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = KadamTextSecondary) }
+        }
+    )
+}
+
+@Composable
+fun NewTextFileModal(
+    onDismiss: () -> Unit,
+    onCreate: (String, String) -> Unit
+) {
+    var fileName by remember { mutableStateOf("note.txt") }
+    var content by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KadamSurfaceCard,
+        title = { Text("New text file", color = KadamTextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("File name", color = KadamTextSecondary) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KadamRed,
+                        unfocusedBorderColor = KadamDivider,
+                        focusedTextColor = KadamTextPrimary,
+                        unfocusedTextColor = KadamTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    placeholder = { Text("Write your note here...", color = KadamTextSecondary) },
+                    minLines = 4,
+                    maxLines = 8,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KadamRed,
+                        unfocusedBorderColor = KadamDivider,
+                        focusedTextColor = KadamTextPrimary,
+                        unfocusedTextColor = KadamTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(fileName.trim(), content) },
+                enabled = fileName.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+            ) { Text("Save & Upload") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = KadamTextSecondary) }
+        }
+    )
+}
+
+@Composable
+fun OpenLinkModal(
+    onDismiss: () -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    var urlInput by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KadamSurfaceCard,
+        title = { Text("Open link", color = KadamTextPrimary) },
+        text = {
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                placeholder = { Text("Paste Kadam Cloud or web link (https://...)", color = KadamTextSecondary) },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = KadamRed,
+                    unfocusedBorderColor = KadamDivider,
+                    focusedTextColor = KadamTextPrimary,
+                    unfocusedTextColor = KadamTextPrimary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = urlInput.trim()
+                    if (trimmed.isNotBlank()) onOpenUrl(trimmed)
+                },
+                enabled = urlInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+            ) { Text("Open") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = KadamTextSecondary) }
+        }
+    )
+}
+
+@Composable
+fun NewChatModal(
+    contacts: List<ContactItem>,
+    onDismiss: () -> Unit,
+    onStartChat: (String, String?) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KadamSurfaceCard,
+        title = { Text("New chat", color = KadamTextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = { Text("Name", color = KadamTextSecondary) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KadamRed,
+                        unfocusedBorderColor = KadamDivider,
+                        focusedTextColor = KadamTextPrimary,
+                        unfocusedTextColor = KadamTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    placeholder = { Text("Email address (optional)", color = KadamTextSecondary) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KadamRed,
+                        unfocusedBorderColor = KadamDivider,
+                        focusedTextColor = KadamTextPrimary,
+                        unfocusedTextColor = KadamTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (contacts.isNotEmpty()) {
+                    Text("Contacts", style = MaterialTheme.typography.labelMedium, color = KadamTextSecondary)
+                    LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
+                        items(contacts, key = { it.id }) { contact ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onStartChat(contact.contactName, contact.contactEmail) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                UserAvatarBadge(fullName = contact.contactName, size = 32.dp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(contact.contactName, color = KadamTextPrimary, style = MaterialTheme.typography.bodyMedium)
+                                    Text(contact.contactEmail, color = KadamTextSecondary, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onStartChat(name, email) },
+                enabled = name.isNotBlank() || email.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+            ) { Text("Start chat") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel", color = KadamTextSecondary) }

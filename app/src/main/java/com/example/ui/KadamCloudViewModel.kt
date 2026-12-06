@@ -13,6 +13,8 @@ import com.example.data.model.ChatThread
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.ContactItem
+import com.example.data.model.HomeCustomizationSettings
+import com.example.data.model.HomeSectionType
 import com.example.data.model.MediaAlbum
 import com.example.data.model.MediaTimelineGrouping
 import com.example.data.model.SharedLink
@@ -23,6 +25,7 @@ import com.example.data.model.SyncBackupSettings
 import com.example.data.model.SyncConfig
 import com.example.data.model.TransferTask
 import com.example.data.model.UserProfile
+import com.example.data.model.ViewedLinkRecord
 import com.example.data.remote.SupabaseConfig
 import com.example.data.repository.KadamCloudRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -150,6 +153,12 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     val fileLabels: StateFlow<Map<String, String>> = repository.fileLabelsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val homeCustomization: StateFlow<HomeCustomizationSettings> = repository.homeCustomizationFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeCustomizationSettings())
+
+    val viewedLinks: StateFlow<List<ViewedLinkRecord>> = repository.viewedLinksFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _debrisCacheBytes = MutableStateFlow(repository.offlineFileManager.totalDebrisCacheBytes())
     val debrisCacheBytes: StateFlow<Long> = _debrisCacheBytes.asStateFlow()
@@ -1397,6 +1406,133 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
             }
             repository.sendChatMessage(threadId, title, contactEmail, lines.joinToString("\n\n"))
             showMessage("Sent ${files.size} item${if (files.size == 1) "" else "s"} to $title")
+        }
+    }
+
+    fun setHomeShortcutsVisible(visible: Boolean) {
+        viewModelScope.launch { repository.setHomeShortcutsVisible(visible) }
+    }
+
+    fun setHomeMyAccountVisible(visible: Boolean) {
+        viewModelScope.launch { repository.setHomeMyAccountVisible(visible) }
+    }
+
+    fun setHomeSectionVisible(section: HomeSectionType, visible: Boolean) {
+        viewModelScope.launch {
+            when (section) {
+                HomeSectionType.RECENTS -> repository.setHideRecentActivity(!visible)
+                HomeSectionType.CONTINUE -> repository.setHomeContinueVisible(visible)
+                HomeSectionType.DO_MORE -> repository.setHomeDoMoreVisible(visible)
+                HomeSectionType.VIEWED_LINKS -> repository.setHomeViewedLinksVisible(visible)
+            }
+        }
+    }
+
+    fun setHomeSectionOrder(order: List<HomeSectionType>) {
+        viewModelScope.launch { repository.setHomeSectionOrder(order) }
+    }
+
+    fun resetHomeCustomization() {
+        viewModelScope.launch {
+            repository.resetHomeCustomization()
+            showMessage("Home layout reset to default")
+        }
+    }
+
+    fun recordViewedLink(title: String, url: String) {
+        viewModelScope.launch { repository.recordViewedLink(title, url) }
+    }
+
+    fun createNewTextFile(rawFileName: String, content: String, targetFolderId: String? = _uiState.value.currentFolderId) {
+        val trimmedName = rawFileName.trim().ifBlank { "Untitled_${System.currentTimeMillis()}.txt" }
+        val finalName = if (trimmedName.contains('.')) trimmedName else "$trimmedName.txt"
+        val cacheDir = File(getApplication<Application>().cacheDir, "text_uploads").apply { mkdirs() }
+        val tempFile = File(cacheDir, "${System.currentTimeMillis()}_$finalName")
+        tempFile.writeText(content, Charsets.UTF_8)
+        repository.enqueueUpload(
+            uri = Uri.fromFile(tempFile),
+            targetFolderId = targetFolderId,
+            overrideFileName = finalName
+        ) { created ->
+            _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
+            tempFile.delete()
+            showMessage("\"$finalName\" created in Kadam Cloud")
+        }
+        showMessage("Creating \"$finalName\"...")
+    }
+
+    fun uploadFolderTree(
+        treeUri: Uri,
+        folderName: String,
+        targetParentFolderId: String? = _uiState.value.currentFolderId
+    ) {
+        viewModelScope.launch {
+            showMessage("Preparing folder \"$folderName\"...")
+            repository.uploadFolderTree(
+                treeUri = treeUri,
+                rootFolderName = folderName,
+                targetParentFolderId = targetParentFolderId,
+                onFolderCreated = { createdFolder ->
+                    _uiState.update { s ->
+                        if (s.folders.any { it.id == createdFolder.id }) s
+                        else s.copy(folders = s.folders + createdFolder)
+                    }
+                },
+                onFileUploaded = { createdFile ->
+                    _uiState.update { s -> s.copy(files = listOf(createdFile) + s.files) }
+                    if (createdFile.category == "image" || createdFile.category == "video") {
+                        ensureSignedUrl(createdFile)
+                    }
+                }
+            ).fold(
+                onSuccess = { count ->
+                    showMessage(
+                        if (count == 0) "Folder \"$folderName\" created"
+                        else "Uploading $count item${if (count == 1) "" else "s"} from \"$folderName\""
+                    )
+                },
+                onFailure = { err ->
+                    showMessage(err.message ?: "Unable to upload folder")
+                }
+            )
+        }
+    }
+
+    fun addNewBackup(localTreeUri: String, localFolderName: String) {
+        viewModelScope.launch {
+            val activeFolders = _uiState.value.activeFolders
+            val backupsRoot = activeFolders.firstOrNull {
+                it.parentId == null && it.name.equals("Backups", ignoreCase = true)
+            } ?: repository.createFolder("Backups", null).getOrNull()?.also { folder ->
+                _uiState.update { s -> s.copy(folders = s.folders + folder) }
+            }
+            val remoteTarget = backupsRoot ?: activeFolders.firstOrNull { it.id == _uiState.value.currentFolderId }
+            repository.createSyncConfig(
+                localTreeUri = localTreeUri,
+                localFolderName = "$localFolderName (Backup)",
+                remoteFolderId = remoteTarget?.id,
+                remoteFolderName = remoteTarget?.name ?: "Backups"
+            ).fold(
+                onSuccess = { config ->
+                    _uiState.update { s -> s.copy(syncConfigs = listOf(config) + s.syncConfigs) }
+                    showMessage("Backup set up for \"$localFolderName\"")
+                    val remoteFiles = _uiState.value.activeFiles.filter { it.folderId == config.remoteFolderId }
+                    repository.runSyncNow(config, remoteFiles) { refreshAll() }
+                },
+                onFailure = { showMessage(it.message ?: "Failed to set up backup") }
+            )
+        }
+    }
+
+    fun startNewChat(title: String, email: String?) {
+        val cleanTitle = title.trim()
+        val cleanEmail = email?.trim()?.takeIf { it.isNotBlank() }
+        if (cleanTitle.isBlank() && cleanEmail == null) return
+        val resolvedTitle = cleanTitle.ifBlank { cleanEmail!!.substringBefore('@') }
+        val threadId = "chat_${resolvedTitle.lowercase().replace(Regex("[^a-z0-9]"), "_")}_${System.currentTimeMillis()}"
+        viewModelScope.launch {
+            repository.ensureChatThread(threadId, resolvedTitle, cleanEmail)
+            showMessage("Chat started with $resolvedTitle")
         }
     }
 }
