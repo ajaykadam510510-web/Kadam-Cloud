@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Kadam Cloud</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_drive">Drive</string>
+    <string name="nav_media">Media</string>
+    <string name="nav_menu">Menu</string>
+    <string name="drive_tab_cloud">Cloud drive</string>
+    <string name="drive_tab_syncs">Syncs</string>
+    <string name="media_tab_timeline">Timeline</string>
+    <string name="media_tab_albums">Albums</string>
+    <string name="media_tab_videos">Videos</string>
+    <string name="media_tab_playlists">Playlists</string>
+    <string name="recents_empty">All your recent file and folder activity will appear here</string>
+    <string name="continue_empty">Items you left unfinished will appear here</string>
+    <string name="do_more_title">Do more with Kadam Cloud</string>
+    <string name="sync_banner_text">To continuously sync your files and folders, allow Kadam Cloud to run in the background</string>
+    <string name="sync_empty_title">No syncs or backups have been set up yet</string>
+    <string name="sync_empty_subtitle">Sync or back up a folder on your device with a folder on Kadam Cloud</string>
+    <string name="camera_upload_banner">Automatically back up your photos and videos to your Cloud drive</string>
+    <string name="enable_camera_uploads">Enable Camera uploads</string>
+    <string name="log_out">Log out</string>
+    <string name="upgrade">Upgrade</string>
+    <string name="add_new_sync">Add new sync</string>
+    <string name="supabase_not_configured">Supabase credentials not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets.</string>
+</resources>
