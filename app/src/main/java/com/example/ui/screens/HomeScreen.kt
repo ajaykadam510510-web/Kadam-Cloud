@@ -269,7 +269,11 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        UserAvatarBadge(fullName = displayName, size = 44.dp)
+                        UserAvatarBadge(
+                            fullName = displayName,
+                            size = 44.dp,
+                            avatarUrl = uiState.avatarSignedUrl
+                        )
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

@@ -214,6 +214,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     val syncBackupSettings by vm.syncBackupSettings.collectAsStateWithLifecycle()
     val debrisCacheBytes by vm.debrisCacheBytes.collectAsStateWithLifecycle()
     val chatSettings by vm.chatSettings.collectAsStateWithLifecycle()
+    val lastSessionLabel by vm.lastSessionLabel.collectAsStateWithLifecycle()
 
     var bottomTab by remember { mutableIntStateOf(0) } // 0: Home, 1: Drive, 2: Media, 3: Menu
     var driveSubTab by remember { mutableIntStateOf(0) } // 0: Cloud drive, 1: Syncs
@@ -273,6 +274,14 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             }
         }
         pendingMediaFromCamera = false
+    }
+
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            vm.uploadProfileAvatar(uri)
+        }
     }
 
     val cameraScanLauncher = rememberLauncherForActivityResult(
@@ -444,6 +453,21 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             onSetPasscodePin = vm::setPasscodePin,
             onChangePassword = vm::changePassword,
             onDeleteAccount = vm::deleteAccountAndSignOut,
+            lastSessionLabel = lastSessionLabel,
+            onOpenEditAccount = { pushMenuDestination(MenuDestination.EDIT_PROFILE) },
+            onChangeProfileImage = {
+                avatarPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onChangeEmailAddress = vm::updateEmailAddress,
+            onOpenUpgradeFromAccount = { pushMenuDestination(MenuDestination.UPGRADE) },
+            onOpenContactsFromAccount = { pushMenuDestination(MenuDestination.CONTACTS) },
+            onOpenAchievementsFromAccount = { pushMenuDestination(MenuDestination.ACHIEVEMENTS) },
+            onLogOut = {
+                menuBackStack = emptyList()
+                vm.signOut()
+            },
             onShowMessage = vm::showMessage
         )
             }

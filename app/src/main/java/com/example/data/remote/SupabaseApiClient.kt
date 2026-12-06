@@ -224,6 +224,29 @@ class SupabaseApiClient {
             }
         }
 
+    suspend fun updateEmail(accessToken: String, newEmail: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                requireConfigured()
+                val trimmed = newEmail.trim()
+                val payload = JSONObject().apply { put("email", trimmed) }.toString()
+                val req = Request.Builder()
+                    .url("${SupabaseConfig.url}/auth/v1/user")
+                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .addHeader("Authorization", "Bearer $accessToken")
+                    .addHeader("Content-Type", "application/json")
+                    .put(payload.toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val bodyStr = res.body?.string()
+                    if (!res.isSuccessful) {
+                        throw SupabaseException(res.code, parseErrorMessage(bodyStr, res.code))
+                    }
+                    trimmed
+                }
+            }
+        }
+
     private fun toAuthSession(res: SupabaseAuthResponse, fallbackName: String?): AuthSession {
         val access = res.accessToken ?: throw SupabaseException(401, "Missing access token")
         val refresh = res.refreshToken ?: ""
@@ -343,6 +366,18 @@ class SupabaseApiClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val payload = JSONObject().apply { put("full_name", fullName.trim()) }.toString()
+                executePatchReturningList<UserProfile>(
+                    accessToken,
+                    "profiles?id=eq.${enc(userId)}",
+                    payload
+                ).first()
+            }
+        }
+
+    suspend fun updateProfileAvatar(accessToken: String, userId: String, avatarPath: String): Result<UserProfile> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = JSONObject().apply { put("avatar_url", avatarPath) }.toString()
                 executePatchReturningList<UserProfile>(
                     accessToken,
                     "profiles?id=eq.${enc(userId)}",

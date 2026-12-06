@@ -66,7 +66,9 @@ data class KadamCloudUiState(
     val snackbarMessage: String? = null,
     val previewFile: CloudFile? = null,
     val previewSignedUrl: String? = null,
-    val previewLocalFile: File? = null
+    val previewLocalFile: File? = null,
+    val avatarSignedUrl: String? = null,
+    val recoveryKey: String = ""
 ) {
     val activeFolders: List<CloudFolder>
         get() = folders.filter { !it.isTrashed }
@@ -131,6 +133,9 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     val chatSettings: StateFlow<ChatSettings> = repository.chatSettingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatSettings())
+
+    val lastSessionLabel: StateFlow<String> = repository.lastSessionLabelFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Today")
 
     private val _debrisCacheBytes = MutableStateFlow(repository.offlineFileManager.totalDebrisCacheBytes())
     val debrisCacheBytes: StateFlow<Long> = _debrisCacheBytes.asStateFlow()
@@ -267,9 +272,13 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                 ?: foldersRes.exceptionOrNull()
                 ?: filesRes.exceptionOrNull()
 
+            val loadedProfile = profileRes.getOrNull()
+            val resolvedAvatar = repository.resolveAvatarSignedUrl(loadedProfile?.avatarUrl)
+            val recovery = loadedProfile?.id?.let { repository.getOrCreateRecoveryKey(it) } ?: _uiState.value.recoveryKey
+
             _uiState.update { state ->
                 state.copy(
-                    profile = profileRes.getOrNull() ?: state.profile,
+                    profile = loadedProfile ?: state.profile,
                     folders = foldersRes.getOrNull() ?: state.folders,
                     files = filesRes.getOrNull() ?: state.files,
                     sharedLinks = links ?: state.sharedLinks,
@@ -277,6 +286,8 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                     albumItems = albumItems ?: state.albumItems,
                     contacts = contacts ?: state.contacts,
                     syncConfigs = syncs ?: state.syncConfigs,
+                    avatarSignedUrl = resolvedAvatar ?: state.avatarSignedUrl,
+                    recoveryKey = recovery,
                     isLoading = false,
                     snackbarMessage = firstError?.message ?: state.snackbarMessage
                 )
@@ -1078,5 +1089,39 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setChatLinkPreviews(enabled: Boolean) {
         viewModelScope.launch { repository.setChatLinkPreviews(enabled) }
+    }
+
+    fun uploadProfileAvatar(uri: Uri) {
+        viewModelScope.launch {
+            showMessage("Uploading profile image...")
+            repository.uploadProfileAvatar(uri).fold(
+                onSuccess = { (updated, signedUrl) ->
+                    _uiState.update {
+                        it.copy(
+                            profile = updated,
+                            avatarSignedUrl = signedUrl.ifBlank { it.avatarSignedUrl }
+                        )
+                    }
+                    showMessage("Profile image updated")
+                },
+                onFailure = { showMessage(it.message ?: "Failed to update profile image") }
+            )
+        }
+    }
+
+    fun updateEmailAddress(newEmail: String) {
+        val trimmed = newEmail.trim()
+        if (!trimmed.contains("@") || !trimmed.contains(".")) {
+            showMessage("Enter a valid email address")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateEmailAddress(trimmed).fold(
+                onSuccess = { email ->
+                    showMessage("Confirmation sent to $email. Confirm via email to complete the change.")
+                },
+                onFailure = { showMessage(it.message ?: "Unable to update email address") }
+            )
+        }
     }
 }

@@ -179,12 +179,59 @@ fun MenuDetailHost(
     onSetPasscodePin: (String?) -> Unit = {},
     onChangePassword: (String) -> Unit = {},
     onDeleteAccount: () -> Unit = {},
+    lastSessionLabel: String = "Today",
+    onOpenEditAccount: () -> Unit = {},
+    onChangeProfileImage: () -> Unit = {},
+    onChangeEmailAddress: (String) -> Unit = {},
+    onOpenUpgradeFromAccount: () -> Unit = {},
+    onOpenContactsFromAccount: () -> Unit = {},
+    onOpenAchievementsFromAccount: () -> Unit = {},
+    onLogOut: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
 
+    if (destination == MenuDestination.PROFILE) {
+        AccountOverviewScreen(
+            fullName = uiState.profile?.fullName ?: "",
+            email = uiState.profile?.email ?: "",
+            plan = uiState.profile?.plan ?: "Free",
+            avatarSignedUrl = uiState.avatarSignedUrl,
+            recoveryKey = uiState.recoveryKey,
+            contactsCount = uiState.contacts.size,
+            lastSessionLabel = lastSessionLabel,
+            storageBreakdown = storageBreakdown,
+            onBack = onBack,
+            onOpenEditAccount = onOpenEditAccount,
+            onOpenUpgrade = onOpenUpgradeFromAccount,
+            onOpenStorage = onOpenStorageFromSettings,
+            onOpenContacts = onOpenContactsFromAccount,
+            onOpenAchievements = onOpenAchievementsFromAccount,
+            onShowMessage = onShowMessage
+        )
+        return
+    }
+
+    if (destination == MenuDestination.EDIT_PROFILE) {
+        EditAccountScreen(
+            fullName = uiState.profile?.fullName ?: "",
+            email = uiState.profile?.email ?: "",
+            avatarSignedUrl = uiState.avatarSignedUrl,
+            recoveryKey = uiState.recoveryKey,
+            onBack = onBack,
+            onUpdateName = onUpdateName,
+            onChangeProfileImage = onChangeProfileImage,
+            onChangeEmailAddress = onChangeEmailAddress,
+            onChangePassword = onChangePassword,
+            onLogOut = onLogOut,
+            onShowMessage = onShowMessage
+        )
+        return
+    }
+
     val title = when (destination) {
         MenuDestination.PROFILE -> "Account"
+        MenuDestination.EDIT_PROFILE -> "Edit account"
         MenuDestination.UPGRADE -> "Kadam Cloud Plan"
         MenuDestination.STORAGE -> "Storage"
         MenuDestination.CONTACTS -> "Contacts"
@@ -358,12 +405,7 @@ fun MenuDetailHost(
                 onSetVideoQuality = onSetChatVideoQuality,
                 onSetLinkPreviews = onSetChatLinkPreviews
             )
-            MenuDestination.PROFILE -> ProfileDetailView(
-                fullName = uiState.profile?.fullName ?: "",
-                email = uiState.profile?.email ?: "",
-                plan = uiState.profile?.plan ?: "Free",
-                onUpdateName = onUpdateName
-            )
+            MenuDestination.PROFILE, MenuDestination.EDIT_PROFILE -> Unit
             MenuDestination.UPGRADE -> UpgradePlanDetailView(storageBreakdown)
             MenuDestination.NOTIFICATIONS -> NotificationsDetailView(transfers, uiState.sharedLinks)
         }
@@ -1437,55 +1479,6 @@ private fun SettingsSwitchRow(
                 uncheckedTrackColor = KadamSurfaceElevated
             )
         )
-    }
-}
-
-@Composable
-private fun ProfileDetailView(
-    fullName: String,
-    email: String,
-    plan: String,
-    onUpdateName: (String) -> Unit
-) {
-    var editedName by remember(fullName) { mutableStateOf(fullName) }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            UserAvatarBadge(fullName = fullName.ifBlank { email }, size = 56.dp)
-            Spacer(modifier = Modifier.width(16.dp))
-            Column {
-                Text(fullName.ifBlank { "Kadam User" }, style = MaterialTheme.typography.titleLarge, color = KadamTextPrimary)
-                Text(email, style = MaterialTheme.typography.bodyMedium, color = KadamTextSecondary)
-                Text("Plan: $plan", style = MaterialTheme.typography.bodySmall, color = KadamStorageGreen)
-            }
-        }
-        OutlinedTextField(
-            value = editedName,
-            onValueChange = { editedName = it },
-            label = { Text("Display name") },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = KadamRed,
-                unfocusedBorderColor = KadamDivider,
-                focusedTextColor = KadamTextPrimary,
-                unfocusedTextColor = KadamTextPrimary
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = { onUpdateName(editedName) },
-            colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-        ) {
-            Text("Save profile", fontWeight = FontWeight.SemiBold)
-        }
     }
 }
 

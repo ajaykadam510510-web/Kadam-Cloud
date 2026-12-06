@@ -70,6 +70,7 @@ import com.example.util.FormatUtils
 
 enum class MenuDestination {
     PROFILE,
+    EDIT_PROFILE,
     UPGRADE,
     STORAGE,
     CONTACTS,
@@ -139,7 +140,11 @@ fun MenuScreen(
                     .testTag("menu_profile_row"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                UserAvatarBadge(fullName = fullName, size = 44.dp)
+                UserAvatarBadge(
+                    fullName = fullName,
+                    size = 44.dp,
+                    avatarUrl = uiState.avatarSignedUrl
+                )
                 Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

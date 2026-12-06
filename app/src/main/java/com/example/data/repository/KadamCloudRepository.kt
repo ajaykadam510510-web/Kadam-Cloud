@@ -75,6 +75,7 @@ class KadamCloudRepository(
     val cameraUploadSettingsFlow: Flow<CameraUploadSettings> = sessionStore.cameraUploadSettingsFlow
     val syncBackupSettingsFlow: Flow<SyncBackupSettings> = sessionStore.syncBackupSettingsFlow
     val chatSettingsFlow: Flow<ChatSettings> = sessionStore.chatSettingsFlow
+    val lastSessionLabelFlow: Flow<String> = sessionStore.lastSessionLabelFlow
 
     suspend fun setCameraUploadsEnabled(enabled: Boolean) = sessionStore.setCameraUploadsEnabled(enabled)
     suspend fun setSyncConnectionType(type: String) = sessionStore.setSyncConnectionType(type)
@@ -130,7 +131,12 @@ class KadamCloudRepository(
 
     suspend fun signIn(email: String, password: String): Result<AuthSession> {
         val result = api.signIn(email, password)
-        result.onSuccess { sessionStore.saveSession(it) }
+        result.onSuccess {
+            sessionStore.saveSession(it)
+            val timeStr = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault())
+                .format(java.util.Date())
+            sessionStore.recordSessionTimestamp("Today $timeStr")
+        }
         return result
     }
 
@@ -189,6 +195,45 @@ class KadamCloudRepository(
             }
         }
     }
+
+    suspend fun uploadProfileAvatar(uri: Uri): Result<Pair<UserProfile, String>> = withValidSession { session ->
+        val meta = readUriMetadata(uri, null)
+        val ext = meta.name.substringAfterLast('.', "jpg").lowercase()
+        val storagePath = "${session.userId}/avatar_${System.currentTimeMillis()}.$ext"
+        val uploadRes = api.uploadObject(
+            accessToken = session.accessToken,
+            storagePath = storagePath,
+            mimeType = if (meta.mimeType.startsWith("image/")) meta.mimeType else "image/jpeg",
+            totalBytes = meta.sizeBytes,
+            openStream = { context.contentResolver.openInputStream(uri) },
+            onProgress = {}
+        )
+        if (uploadRes.isFailure) {
+            return@withValidSession Result.failure(uploadRes.exceptionOrNull()!!)
+        }
+        val patchRes = api.updateProfileAvatar(session.accessToken, session.userId, storagePath)
+        if (patchRes.isFailure) {
+            return@withValidSession Result.failure(patchRes.exceptionOrNull()!!)
+        }
+        val signedRes = api.createSignedUrl(session.accessToken, storagePath, 3600)
+        val signedUrl = signedRes.getOrNull() ?: ""
+        Result.success(patchRes.getOrThrow() to signedUrl)
+    }
+
+    suspend fun resolveAvatarSignedUrl(avatarPath: String?): String? {
+        if (avatarPath.isNullOrBlank()) return null
+        if (avatarPath.startsWith("http://") || avatarPath.startsWith("https://")) return avatarPath
+        return withValidSession { session ->
+            api.createSignedUrl(session.accessToken, avatarPath, 3600)
+        }.getOrNull()
+    }
+
+    suspend fun updateEmailAddress(newEmail: String): Result<String> = withValidSession { session ->
+        api.updateEmail(session.accessToken, newEmail)
+    }
+
+    suspend fun getOrCreateRecoveryKey(userId: String): String =
+        sessionStore.getOrCreateRecoveryKey(userId)
 
     suspend fun fetchAllFolders(): Result<List<CloudFolder>> = withValidSession {
         api.fetchAllFolders(it.accessToken, it.userId)

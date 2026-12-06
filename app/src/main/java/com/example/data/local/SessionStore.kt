@@ -60,6 +60,8 @@ class SessionStore(private val context: Context) {
         val CHAT_IMAGE_QUALITY = stringPreferencesKey("chat_image_quality")
         val CHAT_VIDEO_QUALITY = stringPreferencesKey("chat_video_quality")
         val CHAT_LINK_PREVIEWS = booleanPreferencesKey("chat_link_previews")
+        val LAST_SESSION_LABEL = stringPreferencesKey("last_session_label")
+        val RECOVERY_KEY = stringPreferencesKey("recovery_key")
     }
 
     val sessionFlow: Flow<AuthSession?> = context.dataStore.data.map { prefs ->
@@ -142,6 +144,12 @@ class SessionStore(private val context: Context) {
                 linkPreviewsEnabled = prefs[Keys.CHAT_LINK_PREVIEWS] ?: true
             )
         }
+
+    val lastSessionLabelFlow: Flow<String> =
+        context.dataStore.data.map { it[Keys.LAST_SESSION_LABEL] ?: "Today" }
+
+    val recoveryKeyFlow: Flow<String> =
+        context.dataStore.data.map { it[Keys.RECOVERY_KEY] ?: "" }
 
     suspend fun getSession(): AuthSession? = sessionFlow.first()
 
@@ -305,5 +313,23 @@ class SessionStore(private val context: Context) {
 
     suspend fun setChatLinkPreviews(enabled: Boolean) {
         context.dataStore.edit { it[Keys.CHAT_LINK_PREVIEWS] = enabled }
+    }
+
+    suspend fun recordSessionTimestamp(label: String) {
+        context.dataStore.edit { it[Keys.LAST_SESSION_LABEL] = label }
+    }
+
+    suspend fun getOrCreateRecoveryKey(userId: String): String {
+        val existing = context.dataStore.data.first()[Keys.RECOVERY_KEY]
+        if (!existing.isNullOrBlank()) return existing
+        val seed = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("kadam:$userId:${java.util.UUID.randomUUID()}".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+            .uppercase()
+            .take(32)
+            .chunked(4)
+            .joinToString("-")
+        context.dataStore.edit { it[Keys.RECOVERY_KEY] = seed }
+        return seed
     }
 }

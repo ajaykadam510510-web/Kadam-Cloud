@@ -426,7 +426,8 @@ fun iconAndColorForFile(file: CloudFile): Pair<ImageVector, Color> {
 @Composable
 fun UserAvatarBadge(
     fullName: String,
-    size: Dp = 42.dp
+    size: Dp = 42.dp,
+    avatarUrl: String? = null
 ) {
     val initials = fullName
         .trim()
@@ -443,11 +444,20 @@ fun UserAvatarBadge(
             .background(Color(0xFFE08B12)),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = initials,
-            color = Color(0xFF1A1205),
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = (size.value * 0.36f).sp
-        )
+        if (!avatarUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = avatarUrl,
+                contentDescription = fullName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = initials,
+                color = Color(0xFF1A1205),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = (size.value * 0.36f).sp
+            )
+        }
     }
 }
