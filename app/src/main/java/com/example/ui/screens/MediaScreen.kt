@@ -140,9 +140,12 @@ fun MediaScreen(
     transfers: List<TransferTask> = emptyList(),
     fileLabels: Map<String, String> = emptyMap(),
     cameraUploadsEnabled: Boolean,
+    hasCameraFolderLinked: Boolean = true,
     hideCameraBanner: Boolean,
     gallerySubfolders: Boolean = true,
     onEnableCameraUploads: () -> Unit,
+    onSelectCameraFolder: () -> Unit = onEnableCameraUploads,
+    onRunCameraBackupNow: () -> Unit = {},
     onOpenCameraUploadsSettings: () -> Unit = onEnableCameraUploads,
     onDismissCameraBanner: () -> Unit,
     onPickMediaToUpload: () -> Unit,
@@ -286,12 +289,16 @@ fun MediaScreen(
     if (showProgressScreen) {
         MediaUploadProgressScreen(
             uploadTransfers = uploadTransfers,
+            cameraUploadsEnabled = cameraUploadsEnabled,
+            hasCameraFolderLinked = hasCameraFolderLinked,
             onBack = { showProgressScreen = false },
             onOpenCameraUploadsSettings = {
                 showProgressScreen = false
                 onOpenCameraUploadsSettings()
             },
             onPickMediaToUpload = onPickMediaToUpload,
+            onSelectCameraFolder = onSelectCameraFolder,
+            onRunCameraBackupNow = onRunCameraBackupNow,
             onCancelTransfer = onCancelTransfer,
             onRetryTransfer = onRetryTransfer,
             onClearCompleted = onClearCompletedTransfers
@@ -468,6 +475,17 @@ fun MediaScreen(
                                         onPickMediaToUpload()
                                     }
                                 )
+                                if (cameraUploadsEnabled) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(if (hasCameraFolderLinked) "Back up camera folder" else "Link camera folder (DCIM)")
+                                        },
+                                        onClick = {
+                                            showTopMenu = false
+                                            if (hasCameraFolderLinked) onRunCameraBackupNow() else onSelectCameraFolder()
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Upload progress") },
                                     onClick = {
@@ -582,6 +600,52 @@ fun MediaScreen(
                                     modifier = Modifier
                                         .clickable(onClick = onEnableCameraUploads)
                                         .testTag("enable_camera_uploads_link")
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismissCameraBanner,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Dismiss banner",
+                                    tint = KadamTextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else if (!isSelectionMode && cameraUploadsEnabled && !hasCameraFolderLinked && !hideCameraBanner) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudUpload,
+                                contentDescription = null,
+                                tint = KadamRed,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Camera uploads is on. Select your device DCIM / Camera folder to upload automatically.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = KadamTextSecondary
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Select camera folder",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        textDecoration = TextDecoration.Underline
+                                    ),
+                                    color = KadamLinkBlue,
+                                    modifier = Modifier
+                                        .clickable(onClick = onSelectCameraFolder)
+                                        .testTag("select_camera_folder_banner_link")
                                 )
                             }
                             IconButton(

@@ -57,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -109,12 +110,17 @@ fun DeviceCentreScreen(
     onBack: () -> Unit,
     onOpenSyncs: () -> Unit,
     onOpenCameraUploads: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOverlayChange: (Boolean) -> Unit = {}
 ) {
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showDeviceMenu by remember { mutableStateOf(false) }
     var showDeviceInfoDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showSearch) {
+        onOverlayChange(showSearch)
+    }
 
     val deviceName = remember {
         val mfg = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
@@ -122,8 +128,130 @@ fun DeviceCentreScreen(
         if (model.startsWith(mfg, ignoreCase = true)) model else "$mfg $model"
     }
     val needsAttention = syncCount == 0 && !cameraUploadsEnabled
-    val matchesSearch = searchQuery.isBlank() || deviceName.contains(searchQuery.trim(), ignoreCase = true)
+    val matchesSearch = !showSearch || searchQuery.isBlank() ||
+        deviceName.contains(searchQuery.trim(), ignoreCase = true)
 
+    @Composable
+    fun ThisDeviceRow() {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (needsAttention) onOpenSyncs() else showDeviceInfoDialog = true
+                }
+                .padding(start = 24.dp, end = 8.dp, top = 12.dp, bottom = 14.dp)
+                .testTag("device_this_row"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DevicePhoneBadge()
+            Spacer(modifier = Modifier.width(20.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = deviceName,
+                    fontSize = 17.sp,
+                    color = KadamTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (needsAttention) {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = KadamRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Attention needed",
+                            fontSize = 14.sp,
+                            color = KadamRed
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = KadamStorageGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Active · $syncCount sync rules",
+                            fontSize = 14.sp,
+                            color = KadamStorageGreen
+                        )
+                    }
+                }
+            }
+            Box {
+                IconButton(onClick = { showDeviceMenu = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Device options",
+                        tint = KadamTextSecondary
+                    )
+                }
+                DropdownMenu(
+                    expanded = showDeviceMenu,
+                    onDismissRequest = { showDeviceMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Manage syncs") },
+                        onClick = {
+                            showDeviceMenu = false
+                            onOpenSyncs()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Camera uploads") },
+                        onClick = {
+                            showDeviceMenu = false
+                            onOpenCameraUploads()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Device details") },
+                        onClick = {
+                            showDeviceMenu = false
+                            showDeviceInfoDialog = true
+                        }
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            color = KadamDivider,
+            modifier = Modifier.padding(start = 74.dp)
+        )
+    }
+
+    if (showSearch) {
+        KadamSearchScaffold(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            onBack = {
+                searchQuery = ""
+                showSearch = false
+            },
+            emptySubtitle = "Search linked devices",
+            isEmptyResults = !matchesSearch,
+            backTestTag = "device_search_back",
+            inputTestTag = "device_search_input"
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                item {
+                    Text(
+                        text = "This device",
+                        fontSize = 14.sp,
+                        color = KadamTextSecondary,
+                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 10.dp)
+                    )
+                    ThisDeviceRow()
+                }
+            }
+        }
+    } else {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -155,8 +283,8 @@ fun DeviceCentreScreen(
             )
             IconButton(
                 onClick = {
-                    showSearch = !showSearch
-                    if (!showSearch) searchQuery = ""
+                    searchQuery = ""
+                    showSearch = true
                 },
                 modifier = Modifier.testTag("device_centre_search")
             ) {
@@ -166,35 +294,6 @@ fun DeviceCentreScreen(
                     tint = KadamTextPrimary
                 )
             }
-        }
-
-        if (showSearch) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search devices...", color = KadamTextSecondary) },
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(onClick = {
-                        searchQuery = ""
-                        showSearch = false
-                    }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear", tint = KadamTextSecondary)
-                    }
-                },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = KadamRed,
-                    unfocusedBorderColor = KadamDivider,
-                    focusedContainerColor = KadamSurfaceCard,
-                    unfocusedContainerColor = KadamSurfaceCard,
-                    focusedTextColor = KadamTextPrimary,
-                    unfocusedTextColor = KadamTextPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-            )
         }
 
         LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -207,100 +306,8 @@ fun DeviceCentreScreen(
                 )
             }
 
-            if (matchesSearch) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (needsAttention) onOpenSyncs() else showDeviceInfoDialog = true
-                            }
-                            .padding(start = 24.dp, end = 8.dp, top = 12.dp, bottom = 14.dp)
-                            .testTag("device_this_row"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        DevicePhoneBadge()
-                        Spacer(modifier = Modifier.width(20.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = deviceName,
-                                fontSize = 17.sp,
-                                color = KadamTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (needsAttention) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = KadamRed,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Attention needed",
-                                        fontSize = 14.sp,
-                                        color = KadamRed
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = KadamStorageGreen,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Active · $syncCount sync rules",
-                                        fontSize = 14.sp,
-                                        color = KadamStorageGreen
-                                    )
-                                }
-                            }
-                        }
-                        Box {
-                            IconButton(onClick = { showDeviceMenu = true }) {
-                                Icon(
-                                    imageVector = Icons.Filled.MoreVert,
-                                    contentDescription = "Device options",
-                                    tint = KadamTextSecondary
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showDeviceMenu,
-                                onDismissRequest = { showDeviceMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Manage syncs") },
-                                    onClick = {
-                                        showDeviceMenu = false
-                                        onOpenSyncs()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Camera uploads") },
-                                    onClick = {
-                                        showDeviceMenu = false
-                                        onOpenCameraUploads()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Device details") },
-                                    onClick = {
-                                        showDeviceMenu = false
-                                        showDeviceInfoDialog = true
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider(
-                        color = KadamDivider,
-                        modifier = Modifier.padding(start = 74.dp)
-                    )
-                }
+            item {
+                ThisDeviceRow()
             }
 
             item {
@@ -318,6 +325,7 @@ fun DeviceCentreScreen(
                 )
             }
         }
+    }
     }
 
     if (showDeviceInfoDialog) {

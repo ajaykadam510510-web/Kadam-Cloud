@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
@@ -45,6 +46,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,16 +62,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.SharedLink
+import com.example.data.model.TransferStatus
+import com.example.data.model.TransferType
 import com.example.ui.AuthUiState
 import com.example.ui.KadamCloudViewModel
 import com.example.ui.screens.AddToAlbumModal
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CloudDriveSearchFullScreen
 import com.example.ui.screens.CreateAndUploadSheet
 import com.example.ui.screens.DriveScreen
 import com.example.ui.screens.FileActionSheet
@@ -206,6 +214,7 @@ private fun PasscodeUnlockScreen(
 @Composable
 private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val transfers by vm.transfers.collectAsStateWithLifecycle()
     val cameraUploadsEnabled by vm.cameraUploadsEnabled.collectAsStateWithLifecycle()
@@ -232,6 +241,8 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     var driveSubTab by remember { mutableIntStateOf(0) } // 0: Cloud drive, 1: Syncs
     var isMediaSelectionMode by remember { mutableStateOf(false) }
     var isMediaOverlayOpen by remember { mutableStateOf(false) }
+    var showCloudSearchScreen by remember { mutableStateOf(false) }
+    var cloudSearchQuery by remember { mutableStateOf("") }
     var menuBackStack by remember { mutableStateOf<List<MenuDestination>>(emptyList()) }
     val activeMenuDestination = menuBackStack.lastOrNull()
 
@@ -310,6 +321,31 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     var pendingCaptureIsPhoto by remember { mutableStateOf(false) }
     var pendingTreeTarget by remember { mutableStateOf("sync") } // "sync", "backup", "upload_folder", "camera_local", "camera_secondary"
     var pendingMediaFromCamera by remember { mutableStateOf(false) }
+
+    val dcimInitialUri = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents",
+                    "primary:DCIM"
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.checkCameraUploadsOnResume()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.snackbarMessage) {
@@ -444,6 +480,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     }
 
     if (activeMenuDestination != null) {
+        var isMenuOverlayOpen by remember(activeMenuDestination) { mutableStateOf(false) }
         val showMenuSubBottomBar = activeMenuDestination in setOf(
             MenuDestination.SHARED_ITEMS,
             MenuDestination.ACHIEVEMENTS,
@@ -460,7 +497,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             contentWindowInsets = WindowInsets.statusBars,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (showMenuSubBottomBar) {
+                if (showMenuSubBottomBar && !isMenuOverlayOpen) {
                     KadamBottomNavigationBar(
                         selectedTab = 3,
                         onSelectTab = { tab ->
@@ -475,7 +512,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(detailPadding)
-                    .then(if (!showMenuSubBottomBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
+                    .then(if (!showMenuSubBottomBar || isMenuOverlayOpen) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
             ) {
                 MenuDetailHost(
                     destination = activeMenuDestination,
@@ -523,14 +560,31 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             onSetCameraKeepDeviceNames = vm::setCameraKeepDeviceNames,
             onPickCameraLocalFolder = {
                 pendingTreeTarget = "camera_local"
-                syncFolderPickerLauncher.launch(null)
+                syncFolderPickerLauncher.launch(dcimInitialUri)
             },
             onSelectCameraRemoteFolder = vm::setCameraRemoteFolder,
             onPickCameraSecondaryFolder = {
                 pendingTreeTarget = "camera_secondary"
-                syncFolderPickerLauncher.launch(null)
+                syncFolderPickerLauncher.launch(dcimInitialUri)
             },
             onClearCameraSecondaryFolder = { vm.setCameraSecondaryFolder(null, null) },
+            cameraUploadPauseReason = remember(cameraUploadSettings) {
+                vm.checkCameraPauseReason(cameraUploadSettings)
+            },
+            activeCameraUploadsCount = transfers.count {
+                it.type == TransferType.UPLOAD &&
+                    (it.status == TransferStatus.IN_PROGRESS || it.status == TransferStatus.QUEUED)
+            },
+            onRunCameraBackupNow = vm::runCameraBackupNow,
+            onPickCameraMediaToUpload = {
+                pendingMediaFromCamera = true
+                val mediaType = if (cameraUploadSettings.fileUploadType == "Photos only") {
+                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                } else {
+                    ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                }
+                mediaPickerLauncher.launch(PickVisualMediaRequest(mediaType))
+            },
             onOpenCameraUploadsFromSettings = { pushMenuDestination(MenuDestination.CAMERA_UPLOADS) },
             syncBackupSettings = syncBackupSettings,
             debrisCacheBytes = debrisCacheBytes,
@@ -597,6 +651,9 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             onSetHomeSectionVisible = vm::setHomeSectionVisible,
             onReorderHomeSections = vm::setHomeSectionOrder,
             onResetHomeCustomization = vm::resetHomeCustomization,
+            onEnsureSignedUrl = vm::ensureSignedUrl,
+            fileLabels = fileLabels,
+            onOverlayChange = { isMenuOverlayOpen = it },
             onShowMessage = vm::showMessage
         )
             }
@@ -607,7 +664,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             contentWindowInsets = WindowInsets.statusBars,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             floatingActionButton = {
-                if (bottomTab == 0 || (bottomTab == 1 && driveSubTab == 0)) {
+                if (!showCloudSearchScreen && (bottomTab == 0 || (bottomTab == 1 && driveSubTab == 0))) {
                     FloatingActionButton(
                         onClick = { showCreateSheet = true },
                         containerColor = KadamWhiteAction,
@@ -627,7 +684,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 }
             },
             bottomBar = {
-                if (!(bottomTab == 2 && (isMediaSelectionMode || isMediaOverlayOpen))) {
+                if (!showCloudSearchScreen && !(bottomTab == 2 && (isMediaSelectionMode || isMediaOverlayOpen))) {
                     KadamBottomNavigationBar(
                         selectedTab = bottomTab,
                         onSelectTab = {
@@ -645,7 +702,33 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .then(if (showCloudSearchScreen) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
             ) {
+                if (showCloudSearchScreen) {
+                    CloudDriveSearchFullScreen(
+                        query = cloudSearchQuery,
+                        folders = uiState.activeFolders,
+                        files = uiState.activeFiles,
+                        signedUrls = uiState.signedUrls,
+                        fileLabels = fileLabels,
+                        onQueryChange = { cloudSearchQuery = it },
+                        onBack = {
+                            cloudSearchQuery = ""
+                            showCloudSearchScreen = false
+                        },
+                        onEnsureSignedUrl = vm::ensureSignedUrl,
+                        onFolderClick = { folder ->
+                            cloudSearchQuery = ""
+                            showCloudSearchScreen = false
+                            bottomTab = 1
+                            driveSubTab = 0
+                            vm.openFolder(folder.id)
+                        },
+                        onFolderMoreClick = { selectedFolderForSheet = it },
+                        onFileClick = vm::openPreview,
+                        onFileMoreClick = { selectedFileForSheet = it }
+                    )
+                } else {
                 when (bottomTab) {
                     0 -> HomeScreen(
                         uiState = uiState,
@@ -655,7 +738,10 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         homeCustomization = homeCustomization,
                         viewedLinks = viewedLinks,
                         fileLabels = fileLabels,
-                        onSearchQueryChange = vm::setSearchQuery,
+                        onOpenSearch = {
+                            cloudSearchQuery = ""
+                            showCloudSearchScreen = true
+                        },
                         onQuickFilterClick = vm::setHomeQuickFilter,
                         onOpenCustomiseHome = { pushMenuDestination(MenuDestination.CUSTOMISE_HOME) },
                         onSetHideRecentActivity = vm::setHideRecentActivity,
@@ -696,7 +782,10 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         onToggleGridMode = vm::toggleGridMode,
                         onSortChange = vm::setSort,
                         onToggleSortDirection = vm::toggleSortDirection,
-                        onSearchQueryChange = vm::setSearchQuery,
+                        onOpenSearch = {
+                            cloudSearchQuery = ""
+                            showCloudSearchScreen = true
+                        },
                         onCreateFolderClick = { showCreateFolderDialog = true },
                         onUploadClick = { filePickerLauncher.launch(arrayOf("*/*")) },
                         onDismissSyncBanner = vm::dismissSyncBanner,
@@ -714,11 +803,18 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         transfers = transfers,
                         fileLabels = fileLabels,
                         cameraUploadsEnabled = cameraUploadsEnabled,
+                        hasCameraFolderLinked = !cameraUploadSettings.localCameraFolderUri.isNullOrBlank() ||
+                            !cameraUploadSettings.secondaryMediaFolderUri.isNullOrBlank(),
                         hideCameraBanner = hideCameraBanner,
                         gallerySubfolders = gallerySubfolders,
                         onEnableCameraUploads = {
                             pushMenuDestination(MenuDestination.CAMERA_UPLOADS)
                         },
+                        onSelectCameraFolder = {
+                            pendingTreeTarget = "camera_local"
+                            syncFolderPickerLauncher.launch(dcimInitialUri)
+                        },
+                        onRunCameraBackupNow = vm::runCameraBackupNow,
                         onOpenCameraUploadsSettings = {
                             pushMenuDestination(MenuDestination.CAMERA_UPLOADS)
                         },
@@ -780,6 +876,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         onScanDocClick = { launchDocScanner() },
                         onLogOut = vm::signOut
                     )
+                }
                 }
             }
         }

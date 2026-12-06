@@ -150,6 +150,10 @@ fun MenuDetailHost(
     onSelectCameraRemoteFolder: (CloudFolder?) -> Unit = {},
     onPickCameraSecondaryFolder: () -> Unit = {},
     onClearCameraSecondaryFolder: () -> Unit = {},
+    cameraUploadPauseReason: String? = null,
+    activeCameraUploadsCount: Int = 0,
+    onRunCameraBackupNow: () -> Unit = {},
+    onPickCameraMediaToUpload: () -> Unit = {},
     onOpenCameraUploadsFromSettings: () -> Unit = {},
     syncBackupSettings: SyncBackupSettings = SyncBackupSettings(),
     debrisCacheBytes: Long = 0L,
@@ -205,6 +209,9 @@ fun MenuDetailHost(
     onSetHomeSectionVisible: (HomeSectionType, Boolean) -> Unit = { _, _ -> },
     onReorderHomeSections: (List<HomeSectionType>) -> Unit = {},
     onResetHomeCustomization: () -> Unit = {},
+    onEnsureSignedUrl: (CloudFile) -> Unit = {},
+    fileLabels: Map<String, String> = emptyMap(),
+    onOverlayChange: (Boolean) -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -254,7 +261,8 @@ fun MenuDetailHost(
                 links = uiState.sharedLinks,
                 onBack = onBack,
                 onRevokeLink = onRevokeLink,
-                onShowMessage = onShowMessage
+                onShowMessage = onShowMessage,
+                onOverlayChange = onOverlayChange
             )
             return
         }
@@ -275,7 +283,8 @@ fun MenuDetailHost(
                 onBack = onBack,
                 onAddContact = onAddContact,
                 onDeleteContact = onDeleteContact,
-                onShowMessage = onShowMessage
+                onShowMessage = onShowMessage,
+                onOverlayChange = onOverlayChange
             )
             return
         }
@@ -287,7 +296,8 @@ fun MenuDetailHost(
                 onBack = onBack,
                 onOpenSyncs = onOpenDriveSyncs,
                 onOpenCameraUploads = onOpenCameraUploadsFromSettings,
-                onShowMessage = onShowMessage
+                onShowMessage = onShowMessage,
+                onOverlayChange = onOverlayChange
             )
             return
         }
@@ -338,6 +348,24 @@ fun MenuDetailHost(
                 onSetSectionVisible = onSetHomeSectionVisible,
                 onReorderSections = onReorderHomeSections,
                 onResetDefault = onResetHomeCustomization
+            )
+            return
+        }
+        MenuDestination.RUBBISH_BIN -> {
+            RubbishBinScreen(
+                uiState = uiState,
+                isGridMode = isGridMode,
+                fileLabels = fileLabels,
+                onBack = onBack,
+                onToggleGridMode = onToggleGridMode,
+                onSortChange = onSortChange,
+                onEnsureSignedUrl = onEnsureSignedUrl,
+                onRestoreFile = onRestoreFile,
+                onDeleteFileForever = onDeleteFileForever,
+                onRestoreFolder = onRestoreFolder,
+                onDeleteFolderForever = onDeleteFolderForever,
+                onEmptyBin = onEmptyBin,
+                onOverlayChange = onOverlayChange
             )
             return
         }
@@ -395,19 +423,6 @@ fun MenuDetailHost(
                 color = KadamTextPrimary,
                 modifier = Modifier.weight(1f)
             )
-            if (destination == MenuDestination.RUBBISH_BIN &&
-                (uiState.trashedFiles.isNotEmpty() || uiState.trashedFolders.isNotEmpty())
-            ) {
-                Text(
-                    text = "Empty bin",
-                    color = KadamRed,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier
-                        .clickable(onClick = onEmptyBin)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag("empty_bin_button")
-                )
-            }
             if (destination == MenuDestination.TRANSFERS && transfers.isNotEmpty()) {
                 Text(
                     text = "Clear done",
@@ -425,15 +440,7 @@ fun MenuDetailHost(
 
         when (destination) {
             MenuDestination.STORAGE -> StorageDetailView(storageBreakdown, offlineBytesUsed, onClearCache)
-            MenuDestination.RUBBISH_BIN -> RubbishBinDetailView(
-                trashedFolders = uiState.trashedFolders,
-                trashedFiles = uiState.trashedFiles,
-                signedUrls = uiState.signedUrls,
-                onRestoreFolder = onRestoreFolder,
-                onDeleteFolderForever = onDeleteFolderForever,
-                onRestoreFile = onRestoreFile,
-                onDeleteFileForever = onDeleteFileForever
-            )
+            MenuDestination.RUBBISH_BIN -> Unit
             MenuDestination.OFFLINE_FILES -> OfflineFilesDetailView(
                 offlineFiles = uiState.activeFiles.filter { it.isOffline },
                 signedUrls = uiState.signedUrls,
@@ -469,6 +476,8 @@ fun MenuDetailHost(
             MenuDestination.CAMERA_UPLOADS -> CameraUploadsDetailView(
                 settings = cameraUploadSettings,
                 folders = uiState.activeFolders,
+                pauseReason = cameraUploadPauseReason,
+                activeUploadsCount = activeCameraUploadsCount,
                 onToggleEnabled = onToggleCameraUploads,
                 onSetHowToUpload = onSetCameraHowToUpload,
                 onSetChargingOnly = onSetCameraChargingOnly,
@@ -479,7 +488,9 @@ fun MenuDetailHost(
                 onPickLocalCameraFolder = onPickCameraLocalFolder,
                 onSelectRemoteFolder = onSelectCameraRemoteFolder,
                 onPickSecondaryMediaFolder = onPickCameraSecondaryFolder,
-                onClearSecondaryMediaFolder = onClearCameraSecondaryFolder
+                onClearSecondaryMediaFolder = onClearCameraSecondaryFolder,
+                onRunBackupNow = onRunCameraBackupNow,
+                onPickMediaToUpload = onPickCameraMediaToUpload
             )
             MenuDestination.SYNC_AND_BACKUP -> SyncAndBackupDetailView(
                 settings = syncBackupSettings,
@@ -603,85 +614,6 @@ private fun StorageCategoryRow(label: String, bytes: Long, dotColor: Color) {
             Spacer(modifier = Modifier.width(12.dp))
             Text(label, style = MaterialTheme.typography.bodyLarge, color = KadamTextPrimary, modifier = Modifier.weight(1f))
             Text(FormatUtils.formatBytes(bytes), style = MaterialTheme.typography.titleSmall, color = KadamTextSecondary)
-        }
-    }
-}
-
-@Composable
-private fun RubbishBinDetailView(
-    trashedFolders: List<CloudFolder>,
-    trashedFiles: List<CloudFile>,
-    signedUrls: Map<String, String>,
-    onRestoreFolder: (CloudFolder) -> Unit,
-    onDeleteFolderForever: (CloudFolder) -> Unit,
-    onRestoreFile: (CloudFile) -> Unit,
-    onDeleteFileForever: (CloudFile) -> Unit
-) {
-    if (trashedFolders.isEmpty() && trashedFiles.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Rubbish bin is empty", color = KadamTextSecondary)
-        }
-    } else {
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(trashedFolders, key = { "tf_${it.id}" }) { folder ->
-                Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.Folder, contentDescription = null, tint = KadamFolderGold, modifier = Modifier.size(32.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(folder.name, color = KadamTextPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        IconButton(
-                            onClick = { onRestoreFolder(folder) },
-                            modifier = Modifier.testTag("rubbish_restore_folder_${folder.id}")
-                        ) {
-                            Icon(Icons.Filled.Restore, contentDescription = "Restore", tint = KadamStorageGreen)
-                        }
-                        IconButton(
-                            onClick = { onDeleteFolderForever(folder) },
-                            modifier = Modifier.testTag("rubbish_delete_folder_${folder.id}")
-                        ) {
-                            Icon(Icons.Filled.DeleteForever, contentDescription = "Delete forever", tint = KadamRed)
-                        }
-                    }
-                }
-            }
-            items(trashedFiles, key = { "tfl_${it.id}" }) { file ->
-                Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FileThumbnailOrIcon(
-                            file = file,
-                            signedUrl = signedUrls[file.id],
-                            size = 44.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(file.name, color = KadamTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(FormatUtils.formatBytes(file.sizeBytes), style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                        }
-                        IconButton(
-                            onClick = { onRestoreFile(file) },
-                            modifier = Modifier.testTag("rubbish_restore_file_${file.id}")
-                        ) {
-                            Icon(Icons.Filled.Restore, contentDescription = "Restore", tint = KadamStorageGreen)
-                        }
-                        IconButton(
-                            onClick = { onDeleteFileForever(file) },
-                            modifier = Modifier.testTag("rubbish_delete_file_${file.id}")
-                        ) {
-                            Icon(Icons.Filled.DeleteForever, contentDescription = "Delete forever", tint = KadamRed)
-                        }
-                    }
-                }
-            }
         }
     }
 }

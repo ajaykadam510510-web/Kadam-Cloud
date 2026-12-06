@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.AchievementRewards
@@ -39,6 +40,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 sealed interface AuthUiState {
@@ -168,6 +171,7 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _isAppLocked = MutableStateFlow(false)
     val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+    private val cameraBackupMutex = Mutex()
 
     val isSupabaseConfigured: Boolean
         get() = SupabaseConfig.isConfigured
@@ -351,6 +355,13 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
             // Preload signed URLs for media thumbnails
             val mediaFiles = (_uiState.value.activeFiles).filter { it.category == "image" || it.category == "video" }
             preloadSignedUrls(mediaFiles.take(30))
+
+            if (foldersRes.isSuccess && filesRes.isSuccess) {
+                val camSettings = cameraUploadSettings.value
+                if (camSettings.enabled && (!camSettings.localCameraFolderUri.isNullOrBlank() || !camSettings.secondaryMediaFolderUri.isNullOrBlank())) {
+                    runCameraFoldersBackup(camSettings, showStatusMessages = false)
+                }
+            }
         }
     }
 
@@ -449,6 +460,30 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { repository.setHideSyncBanner(true) }
     }
 
+    fun checkCameraPauseReason(settings: CameraUploadSettings): String? =
+        repository.checkCameraUploadPauseReason(settings)
+
+    fun checkCameraUploadsOnResume() {
+        if (_authState.value !is AuthUiState.Authenticated) return
+        val settings = cameraUploadSettings.value
+        if (!settings.enabled) return
+        if (settings.localCameraFolderUri.isNullOrBlank() && settings.secondaryMediaFolderUri.isNullOrBlank()) return
+        viewModelScope.launch {
+            runCameraFoldersBackup(settings, showStatusMessages = false)
+        }
+    }
+
+    fun runCameraBackupNow() {
+        viewModelScope.launch {
+            val settings = cameraUploadSettings.value
+            if (!settings.enabled) {
+                showMessage("Enable Camera uploads first")
+                return@launch
+            }
+            runCameraFoldersBackup(settings, showStatusMessages = true)
+        }
+    }
+
     fun enableCameraUploads(enabled: Boolean) {
         viewModelScope.launch {
             repository.setCameraUploadsEnabled(enabled)
@@ -458,9 +493,9 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                 if (pauseReason != null) {
                     showMessage(pauseReason)
                 } else if (!settings.localCameraFolderUri.isNullOrBlank() || !settings.secondaryMediaFolderUri.isNullOrBlank()) {
-                    runCameraFoldersBackup(settings)
+                    runCameraFoldersBackup(settings, showStatusMessages = true)
                 } else {
-                    showMessage("Camera uploads enabled")
+                    showMessage("Select your Camera folder (DCIM) to start uploading")
                 }
             } else {
                 showMessage("Camera uploads paused")
@@ -469,15 +504,39 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setCameraHowToUpload(mode: String) {
-        viewModelScope.launch { repository.setCameraHowToUpload(mode) }
+        viewModelScope.launch {
+            repository.setCameraHowToUpload(mode)
+            val updated = cameraUploadSettings.value.copy(howToUpload = mode)
+            if (updated.enabled && (!updated.localCameraFolderUri.isNullOrBlank() || !updated.secondaryMediaFolderUri.isNullOrBlank())) {
+                if (repository.checkCameraUploadPauseReason(updated) == null) {
+                    runCameraFoldersBackup(updated, showStatusMessages = false)
+                }
+            }
+        }
     }
 
     fun setCameraChargingOnly(chargingOnly: Boolean) {
-        viewModelScope.launch { repository.setCameraChargingOnly(chargingOnly) }
+        viewModelScope.launch {
+            repository.setCameraChargingOnly(chargingOnly)
+            val updated = cameraUploadSettings.value.copy(uploadOnlyWhileCharging = chargingOnly)
+            if (updated.enabled && (!updated.localCameraFolderUri.isNullOrBlank() || !updated.secondaryMediaFolderUri.isNullOrBlank())) {
+                if (repository.checkCameraUploadPauseReason(updated) == null) {
+                    runCameraFoldersBackup(updated, showStatusMessages = false)
+                }
+            }
+        }
     }
 
     fun setCameraFileType(fileType: String) {
-        viewModelScope.launch { repository.setCameraFileType(fileType) }
+        viewModelScope.launch {
+            repository.setCameraFileType(fileType)
+            val updated = cameraUploadSettings.value.copy(fileUploadType = fileType)
+            if (updated.enabled && (!updated.localCameraFolderUri.isNullOrBlank() || !updated.secondaryMediaFolderUri.isNullOrBlank())) {
+                if (repository.checkCameraUploadPauseReason(updated) == null) {
+                    runCameraFoldersBackup(updated, showStatusMessages = false)
+                }
+            }
+        }
     }
 
     fun setCameraIncludeLocation(include: Boolean) {
@@ -500,7 +559,7 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                 localCameraFolderPath = pathLabel
             )
             if (updated.enabled) {
-                runCameraFoldersBackup(updated)
+                runCameraFoldersBackup(updated, showStatusMessages = true)
             } else {
                 showMessage("Local camera folder set to $pathLabel")
             }
@@ -527,7 +586,7 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                     secondaryMediaFolderUri = treeUri,
                     secondaryMediaFolderLabel = label
                 )
-                runCameraFoldersBackup(updated)
+                runCameraFoldersBackup(updated, showStatusMessages = true)
             } else if (treeUri == null) {
                 showMessage("Secondary media uploads disabled")
             } else {
@@ -536,38 +595,59 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private suspend fun runCameraFoldersBackup(settings: CameraUploadSettings) {
-        val pauseReason = repository.checkCameraUploadPauseReason(settings)
-        if (pauseReason != null) {
-            showMessage(pauseReason)
-            return
-        }
-        val targetRes = repository.ensureCameraTargetFolder(settings, _uiState.value.activeFolders)
-        val targetFolder = targetRes.getOrElse {
-            showMessage(it.message ?: "Unable to prepare Camera uploads folder")
-            return
-        }
-        if (_uiState.value.folders.none { it.id == targetFolder.id }) {
-            _uiState.update { it.copy(folders = it.folders + targetFolder) }
-        }
-        val existingInFolder = _uiState.value.activeFiles.filter { it.folderId == targetFolder.id }
-        var queuedTotal = 0
-        settings.localCameraFolderUri?.let { uri ->
-            repository.scanAndUploadCameraFolder(uri, targetFolder.id, settings, existingInFolder) { created ->
-                _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
-                ensureSignedUrl(created)
-            }.onSuccess { queuedTotal += it }
-        }
-        settings.secondaryMediaFolderUri?.let { uri ->
-            repository.scanAndUploadCameraFolder(uri, targetFolder.id, settings, existingInFolder) { created ->
-                _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
-                ensureSignedUrl(created)
-            }.onSuccess { queuedTotal += it }
-        }
-        if (queuedTotal > 0) {
-            showMessage("Uploading $queuedTotal camera items to \"${targetFolder.name}\"...")
-        } else {
-            showMessage("Camera folder is up to date")
+    private suspend fun runCameraFoldersBackup(
+        settings: CameraUploadSettings,
+        showStatusMessages: Boolean = true
+    ) {
+        cameraBackupMutex.withLock {
+            if (!settings.enabled) return
+            if (settings.localCameraFolderUri.isNullOrBlank() && settings.secondaryMediaFolderUri.isNullOrBlank()) {
+                if (showStatusMessages) {
+                    showMessage("Select your Camera folder (DCIM) to start automatic uploads")
+                }
+                return
+            }
+            val pauseReason = repository.checkCameraUploadPauseReason(settings)
+            if (pauseReason != null) {
+                if (showStatusMessages) showMessage(pauseReason)
+                return
+            }
+            val targetRes = repository.ensureCameraTargetFolder(settings, _uiState.value.activeFolders)
+            val targetFolder = targetRes.getOrElse {
+                if (showStatusMessages) showMessage(it.message ?: "Unable to prepare Camera uploads folder")
+                return
+            }
+            if (_uiState.value.folders.none { it.id == targetFolder.id }) {
+                _uiState.update { it.copy(folders = it.folders + targetFolder) }
+            }
+            val existingInFolder = _uiState.value.activeFiles.filter { it.folderId == targetFolder.id }
+            var queuedTotal = 0
+            var scanError: Throwable? = null
+
+            settings.localCameraFolderUri?.let { uri ->
+                repository.scanAndUploadCameraFolder(uri, targetFolder.id, settings, existingInFolder) { created ->
+                    _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
+                    ensureSignedUrl(created)
+                }.onSuccess { queuedTotal += it }
+                    .onFailure { scanError = it }
+            }
+            settings.secondaryMediaFolderUri?.let { uri ->
+                repository.scanAndUploadCameraFolder(uri, targetFolder.id, settings, existingInFolder) { created ->
+                    _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
+                    ensureSignedUrl(created)
+                }.onSuccess { queuedTotal += it }
+                    .onFailure { if (scanError == null) scanError = it }
+            }
+
+            if (queuedTotal > 0) {
+                showMessage("Uploading $queuedTotal camera items to \"${targetFolder.name}\"...")
+            } else if (scanError != null) {
+                if (showStatusMessages) {
+                    showMessage(scanError?.message ?: "Unable to read selected camera folder")
+                }
+            } else if (showStatusMessages) {
+                showMessage("Camera folder is up to date")
+            }
         }
     }
 
@@ -872,11 +952,15 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
             if (_uiState.value.folders.none { it.id == targetFolder.id }) {
                 _uiState.update { it.copy(folders = it.folders + targetFolder) }
             }
+            val contentResolver = getApplication<Application>().contentResolver
             uris.forEachIndexed { index, uri ->
+                val mime = contentResolver.getType(uri)
+                val ext = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+                    ?: if (mime?.startsWith("video/") == true) "mp4" else "jpg"
                 val overrideName = if (settings.keepDeviceFileNames) {
                     null
                 } else {
-                    "KadamCam_${System.currentTimeMillis()}_${index + 1}.jpg"
+                    "KadamCam_${System.currentTimeMillis()}_${index + 1}.$ext"
                 }
                 repository.enqueueUpload(uri, targetFolder.id, overrideFileName = overrideName) { created ->
                     _uiState.update { s -> s.copy(files = listOf(created) + s.files) }

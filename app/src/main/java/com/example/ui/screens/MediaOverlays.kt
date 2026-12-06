@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -143,8 +144,6 @@ fun MediaSearchFullScreen(
     onFileClick: (CloudFile) -> Unit,
     onAlbumClick: (MediaAlbum) -> Unit
 ) {
-    BackHandler(onBack = onBack)
-
     val trimmed = remember(query) { query.trim() }
     val matchedAlbums = remember(albums, trimmed) {
         if (trimmed.isBlank()) emptyList()
@@ -155,282 +154,143 @@ fun MediaSearchFullScreen(
         else allMediaFiles.filter { it.name.contains(trimmed, ignoreCase = true) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(KadamBackground)
+    KadamSearchScaffold(
+        query = query,
+        onQueryChange = onQueryChange,
+        onBack = onBack,
+        emptySubtitle = "Search for photos, videos, and albums",
+        isEmptyResults = matchedAlbums.isEmpty() && matchedMedia.isEmpty(),
+        backTestTag = "media_search_back",
+        inputTestTag = "media_search_input"
     ) {
-        // Top Bar: Back arrow + Outlined Search... bar matching screenshot
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            contentPadding = PaddingValues(bottom = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("media_search_back")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = KadamTextPrimary
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = {
+            if (matchedAlbums.isNotEmpty()) {
+                item(span = { GridItemSpan(3) }) {
                     Text(
-                        text = "Search...",
+                        text = "Albums",
+                        style = MaterialTheme.typography.titleSmall,
                         color = KadamTextSecondary,
-                        fontSize = 15.5.sp
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = KadamTextSecondary
-                    )
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
+                }
+                items(matchedAlbums, span = { GridItemSpan(3) }, key = { "salb_${it.id}" }) { album ->
+                    val count = albumItems.count { it.albumId == album.id }
+                    Surface(
+                        color = KadamSurfaceCard,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clickable { onAlbumClick(album) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear search",
-                                tint = KadamTextSecondary
+                                imageVector = Icons.Filled.Collections,
+                                contentDescription = null,
+                                tint = KadamRed,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = album.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = KadamTextPrimary
+                                )
+                                Text(
+                                    text = "$count items",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = KadamTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (matchedMedia.isNotEmpty()) {
+                item(span = { GridItemSpan(3) }) {
+                    Text(
+                        text = "Photos & Videos (${matchedMedia.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = KadamTextSecondary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+                items(matchedMedia, key = { "smed_${it.id}" }) { file ->
+                    LaunchedEffect(file.id) { onEnsureSignedUrl(file) }
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .background(KadamSurfaceElevated)
+                            .clickable { onFileClick(file) }
+                    ) {
+                        val url = signedUrls[file.id]
+                        if (!url.isNullOrBlank()) {
+                            AsyncImage(
+                                model = url,
+                                contentDescription = file.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.White,
-                    unfocusedBorderColor = Color(0xFF5A5A60),
-                    focusedContainerColor = KadamBackground,
-                    unfocusedContainerColor = KadamBackground,
-                    focusedTextColor = KadamTextPrimary,
-                    unfocusedTextColor = KadamTextPrimary,
-                    cursorColor = Color.White
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("media_search_input")
-            )
-        }
-
-        if (trimmed.isBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    MediaSearchEmptyMagnifierArt()
-                    Spacer(modifier = Modifier.height(22.dp))
-                    Text(
-                        text = "Find what you\u2019re looking for",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = KadamTextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Search for photos, videos, and albums",
-                        fontSize = 14.5.sp,
-                        color = KadamTextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        } else if (matchedAlbums.isEmpty() && matchedMedia.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    MediaSearchEmptyMagnifierArt()
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Text(
-                        text = "No results found",
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = KadamTextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Try searching with a different keyword for \"$trimmed\".",
-                        fontSize = 14.sp,
-                        color = KadamTextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(bottom = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                if (matchedAlbums.isNotEmpty()) {
-                    item(span = { GridItemSpan(3) }) {
-                        Text(
-                            text = "Albums",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = KadamTextSecondary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
-                    items(matchedAlbums, span = { GridItemSpan(3) }, key = { "salb_${it.id}" }) { album ->
-                        val count = albumItems.count { it.albumId == album.id }
-                        Surface(
-                            color = KadamSurfaceCard,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .clickable { onAlbumClick(album) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        if (file.category == "video") {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f)),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Collections,
-                                    contentDescription = null,
-                                    tint = KadamRed,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = album.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = KadamTextPrimary
-                                    )
-                                    Text(
-                                        text = "$count items",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = KadamTextSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                if (matchedMedia.isNotEmpty()) {
-                    item(span = { GridItemSpan(3) }) {
-                        Text(
-                            text = "Photos & Videos (${matchedMedia.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = KadamTextSecondary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
-                    items(matchedMedia, key = { "smed_${it.id}" }) { file ->
-                        LaunchedEffect(file.id) { onEnsureSignedUrl(file) }
-                        Box(
-                            modifier = Modifier
-                                .aspectRatio(1f)
-                                .background(KadamSurfaceElevated)
-                                .clickable { onFileClick(file) }
-                        ) {
-                            val url = signedUrls[file.id]
-                            if (!url.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = file.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Play video",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
-                            if (file.category == "video") {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.45f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = "Play video",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.72f),
-                                    shape = RoundedCornerShape(4.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(5.dp)
-                                ) {
-                                    Text(
-                                        text = FormatUtils.formatDuration(file.durationSeconds),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(4.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(5.dp)
+                            ) {
+                                Text(
+                                    text = FormatUtils.formatDuration(file.durationSeconds),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
                             }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MediaSearchEmptyMagnifierArt() {
-    Canvas(modifier = Modifier.size(96.dp)) {
-        val w = size.width
-        val h = size.height
-        val ringStroke = 7.dp.toPx()
-        val center = Offset(w * 0.43f, h * 0.43f)
-        val radius = w * 0.28f
-
-        drawCircle(
-            color = KadamRed.copy(alpha = 0.14f),
-            radius = w * 0.24f,
-            center = Offset(w * 0.70f, h * 0.70f)
-        )
-        drawCircle(
-            color = Color(0xFF5D5F64),
-            radius = radius,
-            center = center,
-            style = Stroke(width = ringStroke)
-        )
-        drawLine(
-            color = KadamRed,
-            start = Offset(center.x + radius * 0.72f, center.y + radius * 0.72f),
-            end = Offset(w * 0.84f, h * 0.84f),
-            strokeWidth = 8.dp.toPx(),
-            cap = StrokeCap.Round
-        )
     }
 }
 
 @Composable
 fun MediaUploadProgressScreen(
     uploadTransfers: List<TransferTask>,
+    cameraUploadsEnabled: Boolean = false,
+    hasCameraFolderLinked: Boolean = true,
     onBack: () -> Unit,
     onOpenCameraUploadsSettings: () -> Unit,
     onPickMediaToUpload: () -> Unit,
+    onSelectCameraFolder: () -> Unit = {},
+    onRunCameraBackupNow: () -> Unit = {},
     onCancelTransfer: (String) -> Unit,
     onRetryTransfer: (String) -> Unit,
     onClearCompleted: () -> Unit
@@ -538,6 +398,18 @@ fun MediaUploadProgressScreen(
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Upload media", fontWeight = FontWeight.SemiBold)
+                    }
+                    if (cameraUploadsEnabled) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = if (hasCameraFolderLinked) onRunCameraBackupNow else onSelectCameraFolder,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = if (hasCameraFolderLinked) "Scan camera folder now" else "Select DCIM / Camera folder",
+                                color = KadamTextPrimary
+                            )
+                        }
                     }
                 }
             }

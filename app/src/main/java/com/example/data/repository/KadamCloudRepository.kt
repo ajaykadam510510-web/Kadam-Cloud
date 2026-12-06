@@ -52,6 +52,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -64,6 +67,8 @@ class KadamCloudRepository(
 ) {
     private val transferScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = mutableMapOf<String, Job>()
+    private val uploadSemaphore = Semaphore(permits = 3)
+    private val inFlightCameraUris = java.util.Collections.synchronizedSet(HashSet<String>())
     private val avatarCoordinator = AvatarReplacementCoordinator(
         fetchProfile = { token, userId -> api.fetchProfile(token, userId) },
         getOrCreateProfile = { session -> api.getOrCreateProfile(session) },
@@ -734,68 +739,114 @@ class KadamCloudRepository(
         return created
     }
 
-    fun scanAndUploadCameraFolder(
+    suspend fun scanAndUploadCameraFolder(
         treeUriStr: String,
         targetFolderId: String,
         settings: CameraUploadSettings,
         existingFilesInFolder: List<CloudFile>,
         onUploadedOne: (CloudFile) -> Unit
-    ): Result<Int> {
+    ): Result<Int> = withContext(Dispatchers.IO) {
         val treeUri = Uri.parse(treeUriStr)
         val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: return Result.failure(IllegalStateException("Cannot access selected local folder"))
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+            ?: return@withContext Result.failure(IllegalStateException("Cannot access selected local folder"))
+
         val existingNames = existingFilesInFolder.map { it.name }.toSet()
+        val uploadedUris = sessionStore.cameraUploadedUrisFlow.first()
         val allowVideos = settings.fileUploadType != "Photos only"
         val toUpload = mutableListOf<Pair<Uri, String>>()
 
-        context.contentResolver.query(
-            childrenUri,
-            arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE
-            ),
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            while (cursor.moveToNext()) {
-                val docId = if (idCol >= 0) cursor.getString(idCol) else null
-                val rawName = if (nameCol >= 0) cursor.getString(nameCol) else null
-                val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "" else ""
-                if (docId.isNullOrBlank() || rawName.isNullOrBlank() || mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    continue
-                }
-                val category = FormatUtils.inferCategory(mime, rawName)
-                val matchesType = category == "image" || (allowVideos && category == "video")
-                if (!matchesType) continue
+        val queue = ArrayDeque<String>()
+        val visitedDirs = HashSet<String>()
+        queue.add(treeDocId)
+        visitedDirs.add(treeDocId)
 
-                val uploadName = if (settings.keepDeviceFileNames) {
-                    rawName
-                } else {
-                    val ext = rawName.substringAfterLast('.', if (category == "video") "mp4" else "jpg")
-                    "KadamCam_${System.currentTimeMillis()}_${toUpload.size + 1}.$ext"
+        var rootQueried = false
+        while (queue.isNotEmpty()) {
+            val currentDirDocId = queue.removeFirst()
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentDirDocId)
+            try {
+                context.contentResolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
+                    ),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    rootQueried = true
+                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    while (cursor.moveToNext()) {
+                        val docId = if (idCol >= 0) cursor.getString(idCol) else null
+                        val rawName = if (nameCol >= 0) cursor.getString(nameCol) else null
+                        val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "" else ""
+                        if (docId.isNullOrBlank() || rawName.isNullOrBlank()) continue
+                        if (rawName.startsWith(".")) continue
+
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (visitedDirs.add(docId)) {
+                                queue.add(docId)
+                            }
+                            continue
+                        }
+
+                        val category = FormatUtils.inferCategory(mime, rawName)
+                        val matchesType = category == "image" || (allowVideos && category == "video")
+                        if (!matchesType) continue
+
+                        val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        val fileUriStr = fileUri.toString()
+                        if (fileUriStr in inFlightCameraUris) continue
+                        if (settings.keepDeviceFileNames && rawName in existingNames) continue
+                        if (!settings.keepDeviceFileNames && fileUriStr in uploadedUris) continue
+
+                        val uploadName = if (settings.keepDeviceFileNames) {
+                            rawName
+                        } else {
+                            val ext = rawName.substringAfterLast('.', if (category == "video") "mp4" else "jpg")
+                            "KadamCam_${System.currentTimeMillis()}_${toUpload.size + 1}.$ext"
+                        }
+                        if (uploadName !in existingNames) {
+                            toUpload.add(fileUri to uploadName)
+                        }
+                    }
                 }
-                if (rawName !in existingNames && uploadName !in existingNames) {
-                    val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    toUpload.add(fileUri to uploadName)
+            } catch (sec: SecurityException) {
+                if (!rootQueried) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Permission lost for selected camera folder. Please select it again.")
+                    )
+                }
+            } catch (e: Exception) {
+                if (!rootQueried) {
+                    return@withContext Result.failure(e)
                 }
             }
         }
 
         toUpload.forEach { (fileUri, uploadName) ->
+            val fileUriStr = fileUri.toString()
+            inFlightCameraUris.add(fileUriStr)
             enqueueUpload(
                 uri = fileUri,
                 targetFolderId = targetFolderId,
                 overrideFileName = uploadName,
+                onFinished = { succeeded ->
+                    inFlightCameraUris.remove(fileUriStr)
+                    if (succeeded) {
+                        transferScope.launch {
+                            sessionStore.markCameraUriUploaded(fileUriStr)
+                        }
+                    }
+                },
                 onSuccess = onUploadedOne
             )
         }
-        return Result.success(toUpload.size)
+        Result.success(toUpload.size)
     }
 
     suspend fun uploadFolderTree(
@@ -866,6 +917,7 @@ class KadamCloudRepository(
         uri: Uri,
         targetFolderId: String?,
         overrideFileName: String? = null,
+        onFinished: (Boolean) -> Unit = {},
         onSuccess: (CloudFile) -> Unit = {}
     ): String {
         val meta = readUriMetadata(uri, overrideFileName)
@@ -882,7 +934,7 @@ class KadamCloudRepository(
             targetFolderId = targetFolderId
         )
         _transfers.update { listOf(task) + it }
-        launchUploadJob(task, uri, meta, onSuccess)
+        launchUploadJob(task, uri, meta, onFinished, onSuccess)
         return taskId
     }
 
@@ -890,65 +942,70 @@ class KadamCloudRepository(
         task: TransferTask,
         uri: Uri,
         meta: UriMeta,
+        onFinished: (Boolean) -> Unit = {},
         onSuccess: (CloudFile) -> Unit
     ) {
         val job = transferScope.launch {
-            updateTransfer(task.id) { it.copy(status = TransferStatus.IN_PROGRESS, errorMessage = null, transferredBytes = 0L) }
+            var succeeded = false
             try {
-                val uploadResult = withValidSession { session ->
-                    val safeName = meta.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                    val storagePath = "${session.userId}/${UUID.randomUUID()}_$safeName"
-                    val uploadRes = api.uploadObject(
-                        accessToken = session.accessToken,
-                        storagePath = storagePath,
-                        mimeType = meta.mimeType,
-                        totalBytes = meta.sizeBytes,
-                        openStream = { context.contentResolver.openInputStream(uri) },
-                        onProgress = { written ->
+                uploadSemaphore.withPermit {
+                    updateTransfer(task.id) { it.copy(status = TransferStatus.IN_PROGRESS, errorMessage = null, transferredBytes = 0L) }
+                    val uploadResult = withValidSession { session ->
+                        val safeName = meta.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        val storagePath = "${session.userId}/${UUID.randomUUID()}_$safeName"
+                        val uploadRes = api.uploadObject(
+                            accessToken = session.accessToken,
+                            storagePath = storagePath,
+                            mimeType = meta.mimeType,
+                            totalBytes = meta.sizeBytes,
+                            openStream = { context.contentResolver.openInputStream(uri) },
+                            onProgress = { written ->
+                                updateTransfer(task.id) {
+                                    it.copy(
+                                        transferredBytes = written,
+                                        totalBytes = maxOf(it.totalBytes, written)
+                                    )
+                                }
+                            }
+                        )
+                        if (uploadRes.isFailure) {
+                            return@withValidSession Result.failure<CloudFile>(uploadRes.exceptionOrNull()!!)
+                        }
+                        api.insertFileMetadata(
+                            accessToken = session.accessToken,
+                            userId = session.userId,
+                            folderId = task.targetFolderId,
+                            name = meta.name,
+                            storagePath = storagePath,
+                            mimeType = meta.mimeType,
+                            sizeBytes = meta.sizeBytes,
+                            category = FormatUtils.inferCategory(meta.mimeType, meta.name),
+                            durationSeconds = meta.durationSeconds
+                        )
+                    }
+
+                    uploadResult.fold(
+                        onSuccess = { createdFile ->
+                            succeeded = true
                             updateTransfer(task.id) {
                                 it.copy(
-                                    transferredBytes = written,
-                                    totalBytes = maxOf(it.totalBytes, written)
+                                    status = TransferStatus.COMPLETED,
+                                    transferredBytes = it.totalBytes,
+                                    targetFile = createdFile
+                                )
+                            }
+                            onSuccess(createdFile)
+                        },
+                        onFailure = { err ->
+                            updateTransfer(task.id) {
+                                it.copy(
+                                    status = TransferStatus.FAILED,
+                                    errorMessage = err.message ?: "Upload failed"
                                 )
                             }
                         }
                     )
-                    if (uploadRes.isFailure) {
-                        return@withValidSession Result.failure<CloudFile>(uploadRes.exceptionOrNull()!!)
-                    }
-                    api.insertFileMetadata(
-                        accessToken = session.accessToken,
-                        userId = session.userId,
-                        folderId = task.targetFolderId,
-                        name = meta.name,
-                        storagePath = storagePath,
-                        mimeType = meta.mimeType,
-                        sizeBytes = meta.sizeBytes,
-                        category = FormatUtils.inferCategory(meta.mimeType, meta.name),
-                        durationSeconds = meta.durationSeconds
-                    )
                 }
-
-                uploadResult.fold(
-                    onSuccess = { createdFile ->
-                        updateTransfer(task.id) {
-                            it.copy(
-                                status = TransferStatus.COMPLETED,
-                                transferredBytes = it.totalBytes,
-                                targetFile = createdFile
-                            )
-                        }
-                        onSuccess(createdFile)
-                    },
-                    onFailure = { err ->
-                        updateTransfer(task.id) {
-                            it.copy(
-                                status = TransferStatus.FAILED,
-                                errorMessage = err.message ?: "Upload failed"
-                            )
-                        }
-                    }
-                )
             } catch (_: CancellationException) {
                 updateTransfer(task.id) { it.copy(status = TransferStatus.CANCELLED) }
             } catch (e: Exception) {
@@ -957,6 +1014,7 @@ class KadamCloudRepository(
                 }
             } finally {
                 activeJobs.remove(task.id)
+                onFinished(succeeded)
             }
         }
         activeJobs[task.id] = job
@@ -1054,7 +1112,7 @@ class KadamCloudRepository(
                 val uriStr = task.sourceUri ?: return
                 val uri = Uri.parse(uriStr)
                 val meta = readUriMetadata(uri, task.fileName)
-                launchUploadJob(task, uri, meta, onUploadSuccess)
+                launchUploadJob(task, uri, meta, onSuccess = onUploadSuccess)
             }
             TransferType.DOWNLOAD -> {
                 val file = task.targetFile ?: return

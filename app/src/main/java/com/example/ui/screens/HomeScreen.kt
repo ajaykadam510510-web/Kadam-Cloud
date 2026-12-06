@@ -104,7 +104,7 @@ fun HomeScreen(
     homeCustomization: HomeCustomizationSettings = HomeCustomizationSettings(),
     viewedLinks: List<ViewedLinkRecord> = emptyList(),
     fileLabels: Map<String, String> = emptyMap(),
-    onSearchQueryChange: (String) -> Unit,
+    onOpenSearch: () -> Unit = {},
     onQuickFilterClick: (HomeQuickFilter) -> Unit,
     onOpenCustomiseHome: () -> Unit = {},
     onSetHideRecentActivity: (Boolean) -> Unit = {},
@@ -124,7 +124,6 @@ fun HomeScreen(
     onCreateAlbumClick: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    var showSearchBar by remember { mutableStateOf(false) }
     var showRecentsMenu by remember { mutableStateOf(false) }
 
     val displayName = uiState.profile?.fullName?.takeIf { it.isNotBlank() } ?: "Ajay"
@@ -132,15 +131,13 @@ fun HomeScreen(
     val quotaBytes = uiState.quotaBytes.coerceAtLeast(1L)
     val usedFraction = (usedBytes.toFloat() / quotaBytes.toFloat()).coerceIn(0f, 1f)
 
-    val filteredFiles = remember(uiState.activeFiles, uiState.homeQuickFilter, uiState.searchQuery) {
-        val base = when (uiState.homeQuickFilter) {
+    val filteredFiles = remember(uiState.activeFiles, uiState.homeQuickFilter) {
+        when (uiState.homeQuickFilter) {
             HomeQuickFilter.ALL -> uiState.activeFiles
             HomeQuickFilter.FAVOURITES -> uiState.activeFiles.filter { it.isFavourite }
             HomeQuickFilter.AUDIO -> uiState.activeFiles.filter { it.category == "audio" }
             HomeQuickFilter.OFFLINE -> uiState.activeFiles.filter { it.isOffline }
         }.sortedByDescending { it.updatedAt.ifBlank { it.createdAt } }
-        val q = uiState.searchQuery.trim()
-        if (q.isBlank()) base else base.filter { it.name.contains(q, ignoreCase = true) }
     }
 
     val unfinishedTransfers = remember(transfers) {
@@ -197,7 +194,7 @@ fun HomeScreen(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { showSearchBar = !showSearchBar },
+                        onClick = onOpenSearch,
                         modifier = Modifier.testTag("home_search_button")
                     ) {
                         Icon(
@@ -216,38 +213,6 @@ fun HomeScreen(
                         )
                     }
                 }
-            }
-        }
-
-        if (showSearchBar) {
-            item(key = "home_search_bar") {
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Search Kadam Cloud files...", color = KadamTextSecondary) },
-                    singleLine = true,
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            onSearchQueryChange("")
-                            showSearchBar = false
-                        }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close search", tint = KadamTextSecondary)
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = KadamRed,
-                        unfocusedBorderColor = KadamDivider,
-                        focusedContainerColor = KadamSurfaceCard,
-                        unfocusedContainerColor = KadamSurfaceCard,
-                        focusedTextColor = KadamTextPrimary,
-                        unfocusedTextColor = KadamTextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .testTag("home_search_input")
-                )
             }
         }
 

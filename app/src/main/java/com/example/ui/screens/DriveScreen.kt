@@ -112,7 +112,7 @@ fun DriveScreen(
     onToggleGridMode: () -> Unit,
     onSortChange: (SortField, SortDirection) -> Unit,
     onToggleSortDirection: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
+    onOpenSearch: () -> Unit = {},
     onCreateFolderClick: () -> Unit,
     onUploadClick: () -> Unit,
     onDismissSyncBanner: () -> Unit,
@@ -122,7 +122,6 @@ fun DriveScreen(
     onDeleteSync: (SyncConfig) -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    var showSearchBar by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     if (selectedTab == 0 && uiState.currentFolderId != null) {
@@ -172,7 +171,7 @@ fun DriveScreen(
             }
             if (selectedTab == 0) {
                 IconButton(
-                    onClick = { showSearchBar = !showSearchBar },
+                    onClick = onOpenSearch,
                     modifier = Modifier.testTag("drive_search_button")
                 ) {
                     Icon(
@@ -245,35 +244,6 @@ fun DriveScreen(
         }
 
         if (selectedTab == 0) {
-            if (showSearchBar) {
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Search folders and files...", color = KadamTextSecondary) },
-                    singleLine = true,
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            onSearchQueryChange("")
-                            showSearchBar = false
-                        }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close search", tint = KadamTextSecondary)
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = KadamRed,
-                        unfocusedBorderColor = KadamDivider,
-                        focusedContainerColor = KadamSurfaceCard,
-                        unfocusedContainerColor = KadamSurfaceCard,
-                        focusedTextColor = KadamTextPrimary,
-                        unfocusedTextColor = KadamTextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-
             if (breadcrumbs.isNotEmpty()) {
                 Row(
                     modifier = Modifier
@@ -372,23 +342,14 @@ fun DriveScreen(
             }
 
             // Filtered & sorted folders and files in current folder
-            val q = uiState.searchQuery.trim()
-            val foldersInView = remember(uiState.activeFolders, uiState.currentFolderId, q, uiState.sortDirection) {
-                val base = if (q.isBlank()) {
-                    uiState.activeFolders.filter { it.parentId == uiState.currentFolderId }
-                } else {
-                    uiState.activeFolders.filter { it.name.contains(q, ignoreCase = true) }
-                }
+            val foldersInView = remember(uiState.activeFolders, uiState.currentFolderId, uiState.sortDirection) {
+                val base = uiState.activeFolders.filter { it.parentId == uiState.currentFolderId }
                 if (uiState.sortDirection == SortDirection.ASC) base.sortedBy { it.name.lowercase() }
                 else base.sortedByDescending { it.name.lowercase() }
             }
 
-            val filesInView = remember(uiState.activeFiles, uiState.currentFolderId, q, uiState.sortField, uiState.sortDirection) {
-                val base = if (q.isBlank()) {
-                    uiState.activeFiles.filter { it.folderId == uiState.currentFolderId }
-                } else {
-                    uiState.activeFiles.filter { it.name.contains(q, ignoreCase = true) }
-                }
+            val filesInView = remember(uiState.activeFiles, uiState.currentFolderId, uiState.sortField, uiState.sortDirection) {
+                val base = uiState.activeFiles.filter { it.folderId == uiState.currentFolderId }
                 val comparator = when (uiState.sortField) {
                     SortField.NAME -> compareBy<CloudFile> { it.name.lowercase() }
                     SortField.DATE -> compareBy<CloudFile> { it.updatedAt }
@@ -415,7 +376,7 @@ fun DriveScreen(
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = if (q.isBlank()) "This folder is empty" else "No matching files or folders",
+                            text = "This folder is empty",
                             style = MaterialTheme.typography.titleMedium,
                             color = KadamTextPrimary
                         )

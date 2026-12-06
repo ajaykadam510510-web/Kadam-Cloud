@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AchievementRewards
 import com.example.data.model.AuthSession
@@ -58,6 +59,7 @@ class SessionStore(private val context: Context) {
         val CAM_REMOTE_FOLDER_NAME = stringPreferencesKey("cam_remote_folder_name")
         val CAM_SECONDARY_URI = stringPreferencesKey("cam_secondary_uri")
         val CAM_SECONDARY_LABEL = stringPreferencesKey("cam_secondary_label")
+        val CAMERA_UPLOADED_URIS = stringSetPreferencesKey("camera_uploaded_uris")
         val SYNC_CONNECTION_TYPE = stringPreferencesKey("sync_connection_type")
         val SYNC_BATTERY_USAGE = stringPreferencesKey("sync_battery_usage")
         val SYNC_PAUSE_BATTERY_SAVER = booleanPreferencesKey("sync_pause_battery_saver")
@@ -149,13 +151,21 @@ class SessionStore(private val context: Context) {
                 videoQuality = prefs[Keys.CAM_VIDEO_QUALITY] ?: "Original",
                 keepDeviceFileNames = prefs[Keys.CAM_KEEP_DEVICE_NAMES] ?: true,
                 localCameraFolderUri = prefs[Keys.CAM_LOCAL_FOLDER_URI],
-                localCameraFolderPath = prefs[Keys.CAM_LOCAL_FOLDER_PATH] ?: "/storage/emulated/0/DCIM/",
+                localCameraFolderPath = prefs[Keys.CAM_LOCAL_FOLDER_PATH]
+                    ?: if (prefs[Keys.CAM_LOCAL_FOLDER_URI].isNullOrBlank()) {
+                        "Not linked — tap to select DCIM / Camera"
+                    } else {
+                        "/storage/emulated/0/DCIM/"
+                    },
                 remoteCameraFolderId = prefs[Keys.CAM_REMOTE_FOLDER_ID],
                 remoteCameraFolderName = prefs[Keys.CAM_REMOTE_FOLDER_NAME] ?: "Camera uploads",
                 secondaryMediaFolderUri = prefs[Keys.CAM_SECONDARY_URI],
                 secondaryMediaFolderLabel = prefs[Keys.CAM_SECONDARY_LABEL]
             )
         }
+
+    val cameraUploadedUrisFlow: Flow<Set<String>> =
+        context.dataStore.data.map { it[Keys.CAMERA_UPLOADED_URIS] ?: emptySet() }
 
     val syncBackupSettingsFlow: Flow<SyncBackupSettings> =
         context.dataStore.data.map { prefs ->
@@ -352,6 +362,15 @@ class SessionStore(private val context: Context) {
             if (uri.isNullOrBlank()) prefs.remove(Keys.CAM_LOCAL_FOLDER_URI)
             else prefs[Keys.CAM_LOCAL_FOLDER_URI] = uri
             prefs[Keys.CAM_LOCAL_FOLDER_PATH] = pathLabel
+        }
+    }
+
+    suspend fun markCameraUriUploaded(uriStr: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CAMERA_UPLOADED_URIS] ?: emptySet()
+            if (uriStr !in current) {
+                prefs[Keys.CAMERA_UPLOADED_URIS] = current + uriStr
+            }
         }
     }
 

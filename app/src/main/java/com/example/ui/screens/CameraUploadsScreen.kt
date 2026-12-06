@@ -15,16 +15,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -55,6 +61,8 @@ import com.example.ui.theme.KadamTextSecondary
 fun CameraUploadsDetailView(
     settings: CameraUploadSettings,
     folders: List<CloudFolder>,
+    pauseReason: String? = null,
+    activeUploadsCount: Int = 0,
     onToggleEnabled: (Boolean) -> Unit,
     onSetHowToUpload: (String) -> Unit,
     onSetChargingOnly: (Boolean) -> Unit,
@@ -65,13 +73,18 @@ fun CameraUploadsDetailView(
     onPickLocalCameraFolder: () -> Unit,
     onSelectRemoteFolder: (CloudFolder?) -> Unit,
     onPickSecondaryMediaFolder: () -> Unit,
-    onClearSecondaryMediaFolder: () -> Unit
+    onClearSecondaryMediaFolder: () -> Unit,
+    onRunBackupNow: () -> Unit = {},
+    onPickMediaToUpload: () -> Unit = {}
 ) {
     var showHowToUploadDialog by remember { mutableStateOf(false) }
     var showFileTypeDialog by remember { mutableStateOf(false) }
     var showVideoQualityDialog by remember { mutableStateOf(false) }
     var showRemoteFolderDialog by remember { mutableStateOf(false) }
     var showSecondaryActionDialog by remember { mutableStateOf(false) }
+
+    val hasLinkedFolder = !settings.localCameraFolderUri.isNullOrBlank() ||
+        !settings.secondaryMediaFolderUri.isNullOrBlank()
 
     LazyColumn(
         modifier = Modifier
@@ -85,10 +98,98 @@ fun CameraUploadsDetailView(
                 title = "Camera uploads",
                 subtitle = null,
                 checked = settings.enabled,
-                onCheckedChange = onToggleEnabled,
+                onCheckedChange = { checked ->
+                    onToggleEnabled(checked)
+                    if (checked && !hasLinkedFolder) {
+                        onPickLocalCameraFolder()
+                    }
+                },
                 testTag = "camera_uploads_master_switch"
             )
             HorizontalDivider(color = KadamDivider)
+        }
+
+        if (settings.enabled) {
+            item {
+                Surface(
+                    color = KadamSurfaceCard,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudUpload,
+                                contentDescription = null,
+                                tint = if (!hasLinkedFolder || !pauseReason.isNullOrBlank()) KadamRed else KadamFolderGold,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = when {
+                                    !hasLinkedFolder -> "Select your camera folder"
+                                    activeUploadsCount > 0 -> "Uploading $activeUploadsCount item(s)..."
+                                    !pauseReason.isNullOrBlank() -> "Camera uploads paused"
+                                    else -> "Camera uploads active"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KadamTextPrimary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = when {
+                                !hasLinkedFolder ->
+                                    "Choose your device DCIM / Camera folder so photos and videos upload automatically, or pick photos/videos manually."
+                                !pauseReason.isNullOrBlank() -> pauseReason
+                                else ->
+                                    "Backing up ${settings.localCameraFolderPath} to \"${settings.remoteCameraFolderName}\"."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = KadamTextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (!hasLinkedFolder) {
+                                Button(
+                                    onClick = onPickLocalCameraFolder,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KadamRed,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("camera_select_folder_cta")
+                                ) {
+                                    Text("Select DCIM folder")
+                                }
+                            } else {
+                                Button(
+                                    onClick = onRunBackupNow,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KadamRed,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("camera_backup_now_button")
+                                ) {
+                                    Text("Back up now")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onPickMediaToUpload,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("camera_pick_media_button")
+                            ) {
+                                Text("Upload media", color = KadamTextPrimary)
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = KadamDivider)
+            }
         }
 
         // 2. How to upload

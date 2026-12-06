@@ -56,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,16 +104,44 @@ fun SharedItemsScreen(
     links: List<SharedLink>,
     onBack: () -> Unit,
     onRevokeLink: (SharedLink) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOverlayChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Incoming, 1: Outgoing, 2: Links
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
-    val filteredLinks = remember(links, searchQuery) {
-        val q = searchQuery.trim()
+    LaunchedEffect(showSearch) {
+        onOverlayChange(showSearch)
+    }
+
+    val filteredLinks = remember(links, searchQuery, showSearch) {
+        val q = if (showSearch) searchQuery.trim() else ""
         if (q.isBlank()) links else links.filter { it.itemName.contains(q, ignoreCase = true) }
+    }
+
+    if (showSearch) {
+        KadamSearchScaffold(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            onBack = {
+                searchQuery = ""
+                showSearch = false
+            },
+            emptySubtitle = "Search shared links and items",
+            isEmptyResults = filteredLinks.isEmpty(),
+            backTestTag = "shared_search_back",
+            inputTestTag = "shared_search_input"
+        ) {
+            SharedLinksList(
+                links = filteredLinks,
+                context = context,
+                onRevokeLink = onRevokeLink,
+                onShowMessage = onShowMessage
+            )
+        }
+        return
     }
 
     Column(
@@ -146,8 +175,8 @@ fun SharedItemsScreen(
             )
             IconButton(
                 onClick = {
-                    showSearch = !showSearch
-                    if (!showSearch) searchQuery = ""
+                    searchQuery = ""
+                    showSearch = true
                 },
                 modifier = Modifier.testTag("shared_search_button")
             ) {
@@ -157,35 +186,6 @@ fun SharedItemsScreen(
                     tint = KadamTextPrimary
                 )
             }
-        }
-
-        if (showSearch) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search shared items...", color = KadamTextSecondary) },
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(onClick = {
-                        searchQuery = ""
-                        showSearch = false
-                    }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear", tint = KadamTextSecondary)
-                    }
-                },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = KadamRed,
-                    unfocusedBorderColor = KadamDivider,
-                    focusedContainerColor = KadamSurfaceCard,
-                    unfocusedContainerColor = KadamSurfaceCard,
-                    focusedTextColor = KadamTextPrimary,
-                    unfocusedTextColor = KadamTextPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-            )
         }
 
         // Tabs: Incoming | Outgoing | Links
@@ -760,20 +760,82 @@ fun ContactsScreen(
     onBack: () -> Unit,
     onAddContact: (String, String) -> Unit,
     onDeleteContact: (ContactItem) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOverlayChange: (Boolean) -> Unit = {}
 ) {
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var infoDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val filtered = remember(contacts, searchQuery) {
-        val q = searchQuery.trim()
+    LaunchedEffect(showSearch) {
+        onOverlayChange(showSearch)
+    }
+
+    val filtered = remember(contacts, searchQuery, showSearch) {
+        val q = if (showSearch) searchQuery.trim() else ""
         if (q.isBlank()) contacts
         else contacts.filter {
             it.contactName.contains(q, ignoreCase = true) ||
                 it.contactEmail.contains(q, ignoreCase = true)
         }
+    }
+
+    if (showSearch) {
+        KadamSearchScaffold(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            onBack = {
+                searchQuery = ""
+                showSearch = false
+            },
+            emptySubtitle = "Search contacts by name or email",
+            isEmptyResults = filtered.isEmpty(),
+            backTestTag = "contacts_search_back",
+            inputTestTag = "contacts_search_input"
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filtered, key = { "sc_${it.id}" }) { contact ->
+                    Surface(
+                        color = KadamSurfaceCard,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            UserAvatarBadge(fullName = contact.contactName, size = 40.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = contact.contactName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = KadamTextPrimary
+                                )
+                                Text(
+                                    text = contact.contactEmail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = KadamTextSecondary
+                                )
+                            }
+                            IconButton(onClick = { onDeleteContact(contact) }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "Remove contact",
+                                    tint = KadamTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     Box(
@@ -808,8 +870,8 @@ fun ContactsScreen(
                 )
                 IconButton(
                     onClick = {
-                        showSearch = !showSearch
-                        if (!showSearch) searchQuery = ""
+                        searchQuery = ""
+                        showSearch = true
                     },
                     modifier = Modifier.testTag("contacts_search_button")
                 ) {
@@ -819,35 +881,6 @@ fun ContactsScreen(
                         tint = KadamTextPrimary
                     )
                 }
-            }
-
-            if (showSearch) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search contacts...", color = KadamTextSecondary) },
-                    singleLine = true,
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            searchQuery = ""
-                            showSearch = false
-                        }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear", tint = KadamTextSecondary)
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = KadamRed,
-                        unfocusedBorderColor = KadamDivider,
-                        focusedContainerColor = KadamSurfaceCard,
-                        unfocusedContainerColor = KadamSurfaceCard,
-                        focusedTextColor = KadamTextPrimary,
-                        unfocusedTextColor = KadamTextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                )
             }
 
             // Requests & Groups header rows matching screenshot
