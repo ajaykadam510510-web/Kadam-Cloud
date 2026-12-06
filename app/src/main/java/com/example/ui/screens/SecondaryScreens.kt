@@ -227,6 +227,7 @@ fun MenuDetailHost(
             email = uiState.profile?.email ?: "",
             avatarSignedUrl = uiState.avatarSignedUrl,
             recoveryKey = uiState.recoveryKey,
+            isUpdatingAvatar = uiState.isUpdatingAvatar,
             onBack = onBack,
             onUpdateName = onUpdateName,
             onChangeProfileImage = onChangeProfileImage,

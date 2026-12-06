@@ -16,6 +16,7 @@ import com.example.data.local.SessionStore
 import com.example.data.model.AchievementRewards
 import com.example.data.model.AlbumItem
 import com.example.data.model.AuthSession
+import com.example.data.model.AvatarUpdateResult
 import com.example.data.model.CameraUploadSettings
 import com.example.data.model.ChatSettings
 import com.example.data.model.ChatThread
@@ -31,7 +32,9 @@ import com.example.data.model.TransferStatus
 import com.example.data.model.TransferTask
 import com.example.data.model.TransferType
 import com.example.data.model.UserProfile
+import com.example.data.remote.StoragePathUtils
 import com.example.data.remote.SupabaseApiClient
+import com.example.data.remote.SupabaseConfig
 import com.example.data.remote.SupabaseException
 import com.example.util.FormatUtils
 import kotlinx.coroutines.CancellationException
@@ -53,10 +56,32 @@ class KadamCloudRepository(
     private val context: Context,
     private val api: SupabaseApiClient = SupabaseApiClient(),
     private val sessionStore: SessionStore = SessionStore(context),
-    val offlineFileManager: OfflineFileManager = OfflineFileManager(context)
+    val offlineFileManager: OfflineFileManager = OfflineFileManager(context),
+    private val supabaseUrlProvider: () -> String = { SupabaseConfig.url }
 ) {
     private val transferScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = mutableMapOf<String, Job>()
+    private val avatarCoordinator = AvatarReplacementCoordinator(
+        fetchProfile = { token, userId -> api.fetchProfile(token, userId) },
+        getOrCreateProfile = { session -> api.getOrCreateProfile(session) },
+        uploadObject = { token, path, mime, bytes, openStream ->
+            api.uploadObject(
+                accessToken = token,
+                storagePath = path,
+                mimeType = mime,
+                totalBytes = bytes,
+                openStream = openStream,
+                onProgress = {},
+                upsert = false
+            )
+        },
+        updateProfileAvatar = { token, userId, path -> api.updateProfileAvatar(token, userId, path) },
+        createSignedUrl = { token, path -> api.createSignedUrl(token, path, 3600) },
+        deleteOwnedStorageObject = { token, userId, pathOrUrl ->
+            api.deleteOwnedStorageObject(token, userId, pathOrUrl)
+        },
+        supabaseUrlProvider = supabaseUrlProvider
+    )
 
     private val _transfers = MutableStateFlow<List<TransferTask>>(emptyList())
     val transfers: StateFlow<List<TransferTask>> = _transfers.asStateFlow()
@@ -211,35 +236,37 @@ class KadamCloudRepository(
         }
     }
 
-    suspend fun uploadProfileAvatar(uri: Uri): Result<Pair<UserProfile, String>> = withValidSession { session ->
+    suspend fun uploadProfileAvatar(uri: Uri): Result<AvatarUpdateResult> {
         val meta = readUriMetadata(uri, null)
-        val ext = meta.name.substringAfterLast('.', "jpg").lowercase()
-        val storagePath = "${session.userId}/avatar_${System.currentTimeMillis()}.$ext"
-        val uploadRes = api.uploadObject(
-            accessToken = session.accessToken,
-            storagePath = storagePath,
-            mimeType = if (meta.mimeType.startsWith("image/")) meta.mimeType else "image/jpeg",
-            totalBytes = meta.sizeBytes,
-            openStream = { context.contentResolver.openInputStream(uri) },
-            onProgress = {}
+        return avatarCoordinator.replaceAvatar(
+            sessionProvider = { block -> withValidSession(block) },
+            fileName = meta.name,
+            mimeType = meta.mimeType,
+            sizeBytes = meta.sizeBytes,
+            openStream = { context.contentResolver.openInputStream(uri) }
         )
-        if (uploadRes.isFailure) {
-            return@withValidSession Result.failure(uploadRes.exceptionOrNull()!!)
-        }
-        val patchRes = api.updateProfileAvatar(session.accessToken, session.userId, storagePath)
-        if (patchRes.isFailure) {
-            return@withValidSession Result.failure(patchRes.exceptionOrNull()!!)
-        }
-        val signedRes = api.createSignedUrl(session.accessToken, storagePath, 3600)
-        val signedUrl = signedRes.getOrNull() ?: ""
-        Result.success(patchRes.getOrThrow() to signedUrl)
     }
 
     suspend fun resolveAvatarSignedUrl(avatarPath: String?): String? {
         if (avatarPath.isNullOrBlank()) return null
-        if (avatarPath.startsWith("http://") || avatarPath.startsWith("https://")) return avatarPath
+        val trimmed = avatarPath.trim()
+        val isHttp = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+        if (isHttp && trimmed.contains("/storage/v1/object/sign/") && trimmed.contains("token=")) {
+            return trimmed
+        }
+        val bucketPath = StoragePathUtils.extractBucketObjectPath(
+            rawValue = trimmed,
+            supabaseUrl = supabaseUrlProvider().trim().trimEnd('/'),
+            bucket = SupabaseConfig.STORAGE_BUCKET
+        )
+        if (bucketPath != null) {
+            return withValidSession { session ->
+                api.createSignedUrl(session.accessToken, bucketPath, 3600)
+            }.getOrNull()
+        }
+        if (isHttp) return trimmed
         return withValidSession { session ->
-            api.createSignedUrl(session.accessToken, avatarPath, 3600)
+            api.createSignedUrl(session.accessToken, trimmed, 3600)
         }.getOrNull()
     }
 
