@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -138,7 +141,8 @@ fun MediaScreen(
     onBatchSendToChat: (List<CloudFile>) -> Unit = {},
     onBatchMove: (List<CloudFile>) -> Unit = {},
     onBatchToggleFavourite: (List<CloudFile>, Boolean) -> Unit = { _, _ -> },
-    onBatchLabel: (List<CloudFile>) -> Unit = {}
+    onBatchLabel: (List<CloudFile>) -> Unit = {},
+    onSelectionModeChange: (Boolean) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSearch by remember { mutableStateOf(false) }
@@ -192,6 +196,10 @@ fun MediaScreen(
         exitSelection()
     }
 
+    LaunchedEffect(isSelectionMode) {
+        onSelectionModeChange(isSelectionMode)
+    }
+
     val mediaFiles = remember(uiState.activeFiles, searchQuery, gallerySubfolders) {
         val base = uiState.activeFiles.filter {
             (it.category == "image" || it.category == "video") && (gallerySubfolders || it.folderId == null)
@@ -223,10 +231,8 @@ fun MediaScreen(
     val folderNameMap = remember(uiState.activeFolders) {
         uiState.activeFolders.associate { it.id to it.name }
     }
-    val videoLocationOptions = remember(allVideos, uiState.activeFolders) {
-        val videoFolderIds = allVideos.mapNotNull { it.folderId }.toSet()
-        val folders = uiState.activeFolders.filter { it.id in videoFolderIds }
-        folders
+    val videoLocationOptions = remember(uiState.activeFolders) {
+        uiState.activeFolders.sortedBy { it.name.lowercase() }
     }
     val selectedLocationLabel = when (locationFilterKey) {
         MediaFilterUtils.LOCATION_ALL -> "All locations"
@@ -764,6 +770,11 @@ fun MediaScreen(
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text("All locations") },
+                                        trailingIcon = {
+                                            if (locationFilterKey == MediaFilterUtils.LOCATION_ALL) {
+                                                Icon(Icons.Filled.Check, contentDescription = null, tint = KadamRed, modifier = Modifier.size(16.dp))
+                                            }
+                                        },
                                         onClick = {
                                             locationFilterKey = MediaFilterUtils.LOCATION_ALL
                                             showLocationMenu = false
@@ -771,6 +782,11 @@ fun MediaScreen(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Cloud drive (Root)") },
+                                        trailingIcon = {
+                                            if (locationFilterKey == MediaFilterUtils.LOCATION_ROOT) {
+                                                Icon(Icons.Filled.Check, contentDescription = null, tint = KadamRed, modifier = Modifier.size(16.dp))
+                                            }
+                                        },
                                         onClick = {
                                             locationFilterKey = MediaFilterUtils.LOCATION_ROOT
                                             showLocationMenu = false
@@ -779,6 +795,11 @@ fun MediaScreen(
                                     videoLocationOptions.forEach { folder ->
                                         DropdownMenuItem(
                                             text = { Text(folder.name) },
+                                            trailingIcon = {
+                                                if (locationFilterKey == folder.id) {
+                                                    Icon(Icons.Filled.Check, contentDescription = null, tint = KadamRed, modifier = Modifier.size(16.dp))
+                                                }
+                                            },
                                             onClick = {
                                                 locationFilterKey = folder.id
                                                 showLocationMenu = false
@@ -802,6 +823,11 @@ fun MediaScreen(
                                     VideoDurationFilter.entries.forEach { option ->
                                         DropdownMenuItem(
                                             text = { Text(option.label) },
+                                            trailingIcon = {
+                                                if (durationFilter == option) {
+                                                    Icon(Icons.Filled.Check, contentDescription = null, tint = KadamRed, modifier = Modifier.size(16.dp))
+                                                }
+                                            },
                                             onClick = {
                                                 durationFilter = option
                                                 showDurationMenu = false
@@ -854,6 +880,11 @@ fun MediaScreen(
                                 VideoSortField.entries.forEach { field ->
                                     DropdownMenuItem(
                                         text = { Text("Sort by ${field.label}") },
+                                        trailingIcon = {
+                                            if (videoSortField == field) {
+                                                Icon(Icons.Filled.Check, contentDescription = null, tint = KadamRed, modifier = Modifier.size(16.dp))
+                                            }
+                                        },
                                         onClick = {
                                             if (videoSortField == field) {
                                                 videoSortDir = if (videoSortDir == SortDirection.ASC) {
@@ -931,79 +962,136 @@ fun MediaScreen(
                 3 -> {
                     // Playlists Tab
                     val playlists = uiState.albums.filter { it.kind == "playlist" }
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        item {
-                            Button(
-                                onClick = {
-                                    createKind = "playlist"
-                                    showCreateAlbumDialog = true
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = KadamWhiteAction,
-                                    contentColor = KadamOnWhiteAction
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                    val activePlaylist = selectedAlbum?.takeIf { it.kind == "playlist" }
+                    if (activePlaylist != null) {
+                        val itemIds = uiState.albumItems.filter { it.albumId == activePlaylist.id }.map { it.fileId }.toSet()
+                        val playlistTracks = audioAndVideo.filter { it.id in itemIds }
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Filled.QueueMusic, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Create playlist", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "${activePlaylist.name} (${playlistTracks.size})",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = KadamTextPrimary
+                                )
+                                Text(
+                                    text = "Back to Playlists",
+                                    color = KadamLinkBlue,
+                                    modifier = Modifier.clickable { selectedAlbum = null }
+                                )
                             }
-                        }
-                        if (playlists.isNotEmpty()) {
-                            items(playlists, key = { it.id }) { pl ->
-                                val count = uiState.albumItems.count { it.albumId == pl.id }
-                                Surface(
-                                    color = KadamSurfaceCard,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                            if (playlistTracks.isEmpty()) {
+                                EmptyMediaState(
+                                    icon = Icons.Filled.QueueMusic,
+                                    title = "Playlist is empty",
+                                    subtitle = "Open any audio or video menu (⋮) and choose Add to playlist.",
+                                    buttonLabel = "Upload media",
+                                    onAction = onPickMediaToUpload
+                                )
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(bottom = 110.dp),
+                                    modifier = Modifier.fillMaxSize()
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Filled.QueueMusic, contentDescription = null, tint = KadamRed)
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Text(pl.name, style = MaterialTheme.typography.titleMedium, color = KadamTextPrimary)
-                                            Text("$count tracks", style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                                        }
+                                    items(playlistTracks, key = { "plt_${it.id}" }) { media ->
+                                        FileListRow(
+                                            file = media,
+                                            signedUrl = uiState.signedUrls[media.id],
+                                            label = fileLabels[media.id],
+                                            onClick = {
+                                                if (isSelectionMode) toggleFileSelection(media.id) else onFileClick(media)
+                                            },
+                                            onMoreClick = { onFileMoreClick(media) }
+                                        )
                                     }
                                 }
                             }
                         }
-                        if (audioAndVideo.isNotEmpty()) {
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 110.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                             item {
-                                Text(
-                                    text = "Audio & Video Library",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = KadamTextPrimary,
-                                    modifier = Modifier.padding(top = 8.dp)
-                                )
-                            }
-                            items(audioAndVideo, key = { "pl_${it.id}" }) { media ->
-                                FileListRow(
-                                    file = media,
-                                    signedUrl = uiState.signedUrls[media.id],
-                                    onClick = { onFileClick(media) },
-                                    onMoreClick = { onFileMoreClick(media) }
-                                )
-                            }
-                        } else if (playlists.isEmpty()) {
-                            item {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 36.dp)
+                                Button(
+                                    onClick = {
+                                        createKind = "playlist"
+                                        showCreateAlbumDialog = true
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KadamWhiteAction,
+                                        contentColor = KadamOnWhiteAction
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Filled.AudioFile, contentDescription = null, tint = KadamTextSecondary, modifier = Modifier.size(48.dp))
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text("No audio or video playlists yet", color = KadamTextSecondary)
+                                    Icon(Icons.Filled.QueueMusic, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Create playlist", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            if (playlists.isNotEmpty()) {
+                                items(playlists, key = { it.id }) { pl ->
+                                    val count = uiState.albumItems.count { it.albumId == pl.id }
+                                    Surface(
+                                        color = KadamSurfaceCard,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { selectedAlbum = pl }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Filled.QueueMusic, contentDescription = null, tint = KadamRed)
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column {
+                                                Text(pl.name, style = MaterialTheme.typography.titleMedium, color = KadamTextPrimary)
+                                                Text("$count tracks", style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (audioAndVideo.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Audio & Video Library",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = KadamTextPrimary,
+                                        modifier = Modifier.padding(top = 8.dp)
+                                    )
+                                }
+                                items(audioAndVideo, key = { "pl_${it.id}" }) { media ->
+                                    FileListRow(
+                                        file = media,
+                                        signedUrl = uiState.signedUrls[media.id],
+                                        label = fileLabels[media.id],
+                                        onClick = {
+                                            if (isSelectionMode) toggleFileSelection(media.id) else onFileClick(media)
+                                        },
+                                        onMoreClick = { onFileMoreClick(media) }
+                                    )
+                                }
+                            } else if (playlists.isEmpty()) {
+                                item {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 36.dp)
+                                    ) {
+                                        Icon(Icons.Filled.AudioFile, contentDescription = null, tint = KadamTextSecondary, modifier = Modifier.size(48.dp))
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text("No audio or video playlists yet", color = KadamTextSecondary)
+                                    }
                                 }
                             }
                         }
@@ -1020,6 +1108,7 @@ fun MediaScreen(
                 shadowElevation = 10.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(horizontal = 24.dp, vertical = 14.dp)
                     .testTag("media_multi_select_bar")
             ) {
@@ -1194,6 +1283,7 @@ fun MediaScreen(
                             FileListRow(
                                 file = media,
                                 signedUrl = uiState.signedUrls[media.id],
+                                label = fileLabels[media.id],
                                 onClick = {
                                     showRecentMediaSheet = false
                                     onFileClick(media)

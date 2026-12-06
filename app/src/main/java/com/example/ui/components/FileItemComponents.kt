@@ -149,7 +149,8 @@ fun FileListRow(
     signedUrl: String?,
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    label: String? = null
 ) {
     Row(
         modifier = modifier
@@ -192,6 +193,20 @@ fun FileListRow(
                         tint = KadamStorageGreen,
                         modifier = Modifier.size(14.dp)
                     )
+                }
+                if (!label.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        color = KadamRed.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(4.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            color = KadamRed,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(2.dp))

@@ -231,7 +231,7 @@ fun FileActionSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = 560.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 SheetOptionRow(Icons.Outlined.Info, "Info") { onDismiss(); onInfo() }
@@ -251,6 +251,10 @@ fun FileActionSheet(
                         onAddToAlbumOrPlaylist()
                     }
                 }
+                HorizontalDivider(
+                    color = KadamDivider.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
                 SheetOptionRow(Icons.AutoMirrored.Outlined.OpenInNew, "Open with") {
                     onDismiss()
                     onOpenWith()
@@ -267,6 +271,10 @@ fun FileActionSheet(
                     onDismiss()
                     onCopyToOffline()
                 }
+                HorizontalDivider(
+                    color = KadamDivider.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
                 SheetOptionRow(Icons.Outlined.Link, "Share link") {
                     onDismiss()
                     onShareLink()
@@ -279,6 +287,10 @@ fun FileActionSheet(
                     onDismiss()
                     onSendToChat()
                 }
+                HorizontalDivider(
+                    color = KadamDivider.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
                 SheetOptionRow(Icons.Outlined.Edit, "Rename") {
                     onDismiss()
                     onRename()
@@ -299,6 +311,10 @@ fun FileActionSheet(
                     onDismiss()
                     onCopy()
                 }
+                HorizontalDivider(
+                    color = KadamDivider.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
                 SheetOptionRow(
                     icon = Icons.Outlined.Delete,
                     label = "Move to Rubbish bin",

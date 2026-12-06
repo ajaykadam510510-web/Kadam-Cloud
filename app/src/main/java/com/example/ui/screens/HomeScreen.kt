@@ -91,6 +91,7 @@ fun HomeScreen(
     transfers: List<TransferTask>,
     usedBytes: Long,
     hideRecentActivity: Boolean = false,
+    fileLabels: Map<String, String> = emptyMap(),
     onSearchQueryChange: (String) -> Unit,
     onQuickFilterClick: (HomeQuickFilter) -> Unit,
     onOpenSharedItems: () -> Unit,
@@ -412,6 +413,7 @@ fun HomeScreen(
                     FileListRow(
                         file = file,
                         signedUrl = uiState.signedUrls[file.id],
+                        label = fileLabels[file.id],
                         onClick = { onFileClick(file) },
                         onMoreClick = { onFileMoreClick(file) }
                     )
@@ -505,6 +507,7 @@ fun HomeScreen(
                     FileListRow(
                         file = file,
                         signedUrl = uiState.signedUrls[file.id],
+                        label = fileLabels[file.id],
                         onClick = { onFileClick(file) },
                         onMoreClick = { onFileMoreClick(file) }
                     )

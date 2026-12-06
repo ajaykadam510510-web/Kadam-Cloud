@@ -225,6 +225,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
 
     var bottomTab by remember { mutableIntStateOf(0) } // 0: Home, 1: Drive, 2: Media, 3: Menu
     var driveSubTab by remember { mutableIntStateOf(0) } // 0: Cloud drive, 1: Syncs
+    var isMediaSelectionMode by remember { mutableStateOf(false) }
     var menuBackStack by remember { mutableStateOf<List<MenuDestination>>(emptyList()) }
     val activeMenuDestination = menuBackStack.lastOrNull()
 
@@ -572,10 +573,15 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 }
             },
             bottomBar = {
-                KadamBottomNavigationBar(
-                    selectedTab = bottomTab,
-                    onSelectTab = { bottomTab = it }
-                )
+                if (!(bottomTab == 2 && isMediaSelectionMode)) {
+                    KadamBottomNavigationBar(
+                        selectedTab = bottomTab,
+                        onSelectTab = {
+                            if (it != 2) isMediaSelectionMode = false
+                            bottomTab = it
+                        }
+                    )
+                }
             }
         ) { innerPadding ->
             Box(
@@ -589,6 +595,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         transfers = transfers,
                         usedBytes = storageBreakdown.totalUsedBytes,
                         hideRecentActivity = hideRecentActivity,
+                        fileLabels = fileLabels,
                         onSearchQueryChange = vm::setSearchQuery,
                         onQuickFilterClick = vm::setHomeQuickFilter,
                         onOpenSharedItems = { pushMenuDestination(MenuDestination.SHARED_ITEMS) },
@@ -616,6 +623,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         isGridMode = isGridMode,
                         hideSyncBanner = hideSyncBanner,
                         breadcrumbs = vm.folderBreadcrumbs(),
+                        fileLabels = fileLabels,
                         onNavigateUp = vm::navigateUpFolder,
                         onOpenFolder = vm::openFolder,
                         onFolderMoreClick = { selectedFolderForSheet = it },
@@ -672,7 +680,8 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         onBatchSendToChat = { files -> sendToChatFiles = files },
                         onBatchMove = { files -> moveTargetFiles = files },
                         onBatchToggleFavourite = vm::setFilesFavourite,
-                        onBatchLabel = { files -> labelTargetFiles = files }
+                        onBatchLabel = { files -> labelTargetFiles = files },
+                        onSelectionModeChange = { isMediaSelectionMode = it }
                     )
                     3 -> MenuScreen(
                         uiState = uiState,
@@ -885,7 +894,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             },
             onCreateNew = { name, createKind ->
                 addToAlbumFile = null
-                vm.createAlbum(name, createKind)
+                vm.createAlbum(name, createKind, initialFileId = file.id)
             }
         )
     }

@@ -1051,13 +1051,25 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     // Albums & Playlists
-    fun createAlbum(name: String, kind: String = "album") {
+    fun createAlbum(name: String, kind: String = "album", initialFileId: String? = null) {
         if (name.isBlank()) return
         viewModelScope.launch {
             repository.createAlbum(name, kind).fold(
                 onSuccess = { album ->
                     _uiState.update { s -> s.copy(albums = listOf(album) + s.albums) }
-                    showMessage("${if (kind == "playlist") "Playlist" else "Album"} \"${album.name}\" created")
+                    if (!initialFileId.isNullOrBlank()) {
+                        repository.addFileToAlbum(album.id, initialFileId).fold(
+                            onSuccess = { item ->
+                                _uiState.update { s -> s.copy(albumItems = s.albumItems + item) }
+                                showMessage("Created ${if (kind == "playlist") "playlist" else "album"} \"${album.name}\" and added item")
+                            },
+                            onFailure = {
+                                showMessage("${if (kind == "playlist") "Playlist" else "Album"} \"${album.name}\" created")
+                            }
+                        )
+                    } else {
+                        showMessage("${if (kind == "playlist") "Playlist" else "Album"} \"${album.name}\" created")
+                    }
                 },
                 onFailure = { showMessage(it.message ?: "Failed to create") }
             )

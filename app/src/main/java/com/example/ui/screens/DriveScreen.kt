@@ -103,6 +103,7 @@ fun DriveScreen(
     isGridMode: Boolean,
     hideSyncBanner: Boolean,
     breadcrumbs: List<CloudFolder>,
+    fileLabels: Map<String, String> = emptyMap(),
     onNavigateUp: () -> Boolean,
     onOpenFolder: (String?) -> Unit,
     onFolderMoreClick: (CloudFolder) -> Unit,
@@ -494,6 +495,7 @@ fun DriveScreen(
                         FileListRow(
                             file = file,
                             signedUrl = uiState.signedUrls[file.id],
+                            label = fileLabels[file.id],
                             onClick = { onFileClick(file) },
                             onMoreClick = { onFileMoreClick(file) }
                         )
