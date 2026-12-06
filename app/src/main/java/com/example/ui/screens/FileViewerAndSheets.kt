@@ -13,22 +13,28 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.ContentCopy
@@ -39,16 +45,31 @@ import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Quickreply
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,31 +89,38 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.data.model.ChatThread
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.MediaAlbum
 import com.example.data.model.SharedLink
 import com.example.ui.components.FileThumbnailOrIcon
+import com.example.ui.components.UserAvatarBadge
 import com.example.ui.theme.KadamBackground
 import com.example.ui.theme.KadamDivider
 import com.example.ui.theme.KadamFolderGold
 import com.example.ui.theme.KadamOnWhiteAction
 import com.example.ui.theme.KadamRed
+import com.example.ui.theme.KadamStorageGreen
 import com.example.ui.theme.KadamSurface
 import com.example.ui.theme.KadamSurfaceCard
+import com.example.ui.theme.KadamSurfaceElevated
 import com.example.ui.theme.KadamTextPrimary
 import com.example.ui.theme.KadamTextSecondary
 import com.example.ui.theme.KadamWhiteAction
@@ -134,51 +162,152 @@ fun CreateAndUploadSheet(
 @Composable
 fun FileActionSheet(
     file: CloudFile,
-    hasAlbums: Boolean,
+    signedUrl: String? = null,
+    label: String? = null,
     onDismiss: () -> Unit,
-    onOpen: () -> Unit,
-    onDownloadOffline: () -> Unit,
-    onShare: () -> Unit,
+    onInfo: () -> Unit,
     onToggleFavourite: () -> Unit,
-    onAddToAlbum: () -> Unit,
+    onLabel: () -> Unit,
+    onAddToAlbumOrPlaylist: () -> Unit,
+    onOpenWith: () -> Unit,
+    onDownload: () -> Unit,
+    onCopyToOffline: () -> Unit,
+    onShareLink: () -> Unit,
+    onShare: () -> Unit,
+    onSendToChat: () -> Unit,
     onRename: () -> Unit,
+    onHideProOnly: () -> Unit,
     onMove: () -> Unit,
-    onTrash: () -> Unit,
-    onInfo: () -> Unit
+    onCopy: () -> Unit,
+    onTrash: () -> Unit
 ) {
+    val isPlaylistMedia = file.category == "video" || file.category == "audio"
+    val collectionActionLabel = when {
+        isPlaylistMedia -> "Add to playlist"
+        file.category == "image" -> "Add to album"
+        else -> "Add to album / playlist"
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = KadamSurface
     ) {
-        Column(modifier = Modifier.padding(bottom = 24.dp)) {
+        Column(modifier = Modifier.padding(bottom = 16.dp)) {
+            // Fixed Sheet Header matching screenshots
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FileThumbnailOrIcon(file = file, signedUrl = null, size = 38.dp)
-                Spacer(modifier = Modifier.width(12.dp))
+                FileThumbnailOrIcon(file = file, signedUrl = signedUrl, size = 42.dp)
+                Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(file.name, style = MaterialTheme.typography.titleMedium, color = KadamTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(FormatUtils.formatBytes(file.sizeBytes), style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = KadamTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val dt = FormatUtils.formatDateTime(file.updatedAt.ifBlank { file.createdAt })
+                    val meta = if (dt.isNotBlank()) {
+                        "${FormatUtils.formatBytes(file.sizeBytes)} · $dt"
+                    } else {
+                        FormatUtils.formatBytes(file.sizeBytes)
+                    }
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KadamTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
             HorizontalDivider(color = KadamDivider, modifier = Modifier.padding(vertical = 4.dp))
-            SheetOptionRow(Icons.Filled.OpenInNew, "Open / Preview") { onDismiss(); onOpen() }
-            SheetOptionRow(Icons.Filled.CloudDownload, if (file.isOffline) "Re-download offline" else "Save for offline") { onDismiss(); onDownloadOffline() }
-            SheetOptionRow(Icons.Filled.Share, "Share signed link") { onDismiss(); onShare() }
-            SheetOptionRow(
-                if (file.isFavourite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                if (file.isFavourite) "Remove from Favourites" else "Add to Favourites"
-            ) { onDismiss(); onToggleFavourite() }
-            if (hasAlbums && (file.category == "image" || file.category == "video" || file.category == "audio")) {
-                SheetOptionRow(Icons.Filled.Collections, "Add to album / playlist") { onDismiss(); onAddToAlbum() }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                SheetOptionRow(Icons.Outlined.Info, "Info") { onDismiss(); onInfo() }
+                SheetOptionRow(
+                    icon = if (file.isFavourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    label = if (file.isFavourite) "Remove from Favourites" else "Favourite",
+                    tint = if (file.isFavourite) KadamRed else KadamTextPrimary
+                ) { onDismiss(); onToggleFavourite() }
+                SheetOptionRow(
+                    icon = Icons.AutoMirrored.Outlined.Label,
+                    label = "Label",
+                    trailingText = label?.takeIf { it.isNotBlank() }
+                ) { onDismiss(); onLabel() }
+                if (file.category == "image" || file.category == "video" || file.category == "audio") {
+                    SheetOptionRow(Icons.Filled.PlaylistAdd, collectionActionLabel) {
+                        onDismiss()
+                        onAddToAlbumOrPlaylist()
+                    }
+                }
+                SheetOptionRow(Icons.AutoMirrored.Outlined.OpenInNew, "Open with") {
+                    onDismiss()
+                    onOpenWith()
+                }
+                SheetOptionRow(Icons.Outlined.FileDownload, "Download") {
+                    onDismiss()
+                    onDownload()
+                }
+                SheetOptionRow(
+                    icon = if (file.isOffline) Icons.Filled.CloudDone else Icons.Outlined.CloudDownload,
+                    label = if (file.isOffline) "Remove offline copy" else "Copy to offline",
+                    tint = if (file.isOffline) KadamStorageGreen else KadamTextPrimary
+                ) {
+                    onDismiss()
+                    onCopyToOffline()
+                }
+                SheetOptionRow(Icons.Outlined.Link, "Share link") {
+                    onDismiss()
+                    onShareLink()
+                }
+                SheetOptionRow(Icons.Outlined.Share, "Share") {
+                    onDismiss()
+                    onShare()
+                }
+                SheetOptionRow(Icons.Outlined.Quickreply, "Send to chat") {
+                    onDismiss()
+                    onSendToChat()
+                }
+                SheetOptionRow(Icons.Outlined.Edit, "Rename") {
+                    onDismiss()
+                    onRename()
+                }
+                SheetOptionRow(
+                    icon = Icons.Outlined.VisibilityOff,
+                    label = "Hide",
+                    trailingText = "Pro only"
+                ) {
+                    onDismiss()
+                    onHideProOnly()
+                }
+                SheetOptionRow(Icons.Filled.OpenWith, "Move") {
+                    onDismiss()
+                    onMove()
+                }
+                SheetOptionRow(Icons.Outlined.ContentCopy, "Copy") {
+                    onDismiss()
+                    onCopy()
+                }
+                SheetOptionRow(
+                    icon = Icons.Outlined.Delete,
+                    label = "Move to Rubbish bin",
+                    tint = KadamRed
+                ) {
+                    onDismiss()
+                    onTrash()
+                }
             }
-            SheetOptionRow(Icons.Filled.DriveFileRenameOutline, "Rename") { onDismiss(); onRename() }
-            SheetOptionRow(Icons.AutoMirrored.Filled.DriveFileMove, "Move to folder") { onDismiss(); onMove() }
-            SheetOptionRow(Icons.Filled.Info, "File info") { onDismiss(); onInfo() }
-            SheetOptionRow(Icons.Filled.DeleteOutline, "Move to Rubbish bin", tint = KadamRed) { onDismiss(); onTrash() }
         }
     }
 }
@@ -225,18 +354,33 @@ private fun SheetOptionRow(
     icon: ImageVector,
     label: String,
     tint: Color = KadamTextPrimary,
+    trailingText: String? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .testTag("sheet_option_${label.lowercase().replace(' ', '_')}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.width(16.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
+        Spacer(modifier = Modifier.width(18.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = tint,
+            modifier = Modifier.weight(1f)
+        )
+        if (!trailingText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = trailingText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = KadamTextSecondary
+            )
+        }
     }
 }
 
@@ -283,6 +427,7 @@ fun TextInputModal(
 
 @Composable
 fun MoveToFolderModal(
+    title: String = "Move to folder",
     folders: List<CloudFolder>,
     onDismiss: () -> Unit,
     onSelectFolder: (String?) -> Unit
@@ -290,7 +435,7 @@ fun MoveToFolderModal(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = KadamSurfaceCard,
-        title = { Text("Move to folder", color = KadamTextPrimary) },
+        title = { Text(title, color = KadamTextPrimary) },
         text = {
             LazyColumn(modifier = Modifier.height(260.dp)) {
                 item {
@@ -331,26 +476,226 @@ fun MoveToFolderModal(
 @Composable
 fun AddToAlbumModal(
     albums: List<MediaAlbum>,
+    preferredKind: String = "album",
     onDismiss: () -> Unit,
-    onSelectAlbum: (MediaAlbum) -> Unit
+    onSelectAlbum: (MediaAlbum) -> Unit,
+    onCreateNew: (String, String) -> Unit = { _, _ -> }
 ) {
+    var newName by remember { mutableStateOf("") }
+    val filtered = remember(albums, preferredKind) {
+        val matching = albums.filter { it.kind == preferredKind }
+        if (matching.isNotEmpty()) matching else albums
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = KadamSurfaceCard,
-        title = { Text("Add to album or playlist", color = KadamTextPrimary) },
+        title = {
+            Text(
+                if (preferredKind == "playlist") "Add to playlist" else "Add to album or playlist",
+                color = KadamTextPrimary
+            )
+        },
         text = {
-            LazyColumn(modifier = Modifier.height(220.dp)) {
-                items(albums, key = { it.id }) { album ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectAlbum(album) }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.Collections, contentDescription = null, tint = KadamRed)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("${album.name} (${album.kind})", color = KadamTextPrimary)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = if (preferredKind == "playlist") "Create your first playlist below." else "Create your first album below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KadamTextSecondary
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
+                        items(filtered, key = { it.id }) { album ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectAlbum(album) }
+                                    .padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.Collections, contentDescription = null, tint = KadamRed)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("${album.name} (${album.kind})", color = KadamTextPrimary)
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    placeholder = {
+                        Text(
+                            if (preferredKind == "playlist") "New playlist name" else "New album name",
+                            color = KadamTextSecondary
+                        )
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KadamRed,
+                        unfocusedBorderColor = KadamDivider,
+                        focusedTextColor = KadamTextPrimary,
+                        unfocusedTextColor = KadamTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            if (newName.isNotBlank()) {
+                Button(
+                    onClick = { onCreateNew(newName.trim(), preferredKind) },
+                    colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+                ) {
+                    Text("Create")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = KadamTextSecondary) }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LabelPickerModal(
+    initialLabel: String?,
+    onDismiss: () -> Unit,
+    onApplyLabel: (String?) -> Unit
+) {
+    var customLabel by remember(initialLabel) { mutableStateOf(initialLabel.orEmpty()) }
+    val presets = listOf("Important", "Work", "Personal", "Receipts", "Camera")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KadamSurfaceCard,
+        title = { Text("Label", color = KadamTextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presets.forEach { preset ->
+                        val selected = customLabel.equals(preset, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { customLabel = preset },
+                            label = { Text(preset) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = KadamRed,
+                                selectedLabelColor = Color.White,
+                                containerColor = KadamSurfaceElevated,
+                                labelColor = KadamTextPrimary
+                            )
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = customLabel,
+                    onValueChange = { customLabel = it },
+                    placeholder = { Text("Custom label", color = KadamTextSecondary) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KadamRed,
+                        unfocusedBorderColor = KadamDivider,
+                        focusedTextColor = KadamTextPrimary,
+                        unfocusedTextColor = KadamTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApplyLabel(customLabel.trim().ifBlank { null }) },
+                colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (!initialLabel.isNullOrBlank()) {
+                    TextButton(onClick = { onApplyLabel(null) }) {
+                        Text("Clear", color = KadamRed)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = KadamTextSecondary)
+                }
+            }
+        }
+    )
+}
+
+@Composable
+fun SendToChatModal(
+    itemCount: Int,
+    threads: List<ChatThread>,
+    onDismiss: () -> Unit,
+    onSelectThread: (ChatThread, String) -> Unit
+) {
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KadamSurfaceCard,
+        title = {
+            Text(
+                text = if (itemCount == 1) "Send to chat" else "Send $itemCount items to chat",
+                color = KadamTextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    placeholder = { Text("Add a message (optional)", color = KadamTextSecondary) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KadamRed,
+                        unfocusedBorderColor = KadamDivider,
+                        focusedTextColor = KadamTextPrimary,
+                        unfocusedTextColor = KadamTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
+                    items(threads, key = { it.id }) { thread ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectThread(thread, note) }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (thread.isNoteToSelf) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF0097A7)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Description,
+                                        contentDescription = null,
+                                        tint = Color(0xFF0A2E36),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                UserAvatarBadge(fullName = thread.title, size = 34.dp)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(thread.title, color = KadamTextPrimary, style = MaterialTheme.typography.bodyLarge)
+                                if (!thread.contactEmail.isNullOrBlank()) {
+                                    Text(thread.contactEmail, color = KadamTextSecondary, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -358,6 +703,39 @@ fun AddToAlbumModal(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel", color = KadamTextSecondary) }
+        }
+    )
+}
+
+@Composable
+fun ProOnlyFeatureModal(
+    featureName: String,
+    onDismiss: () -> Unit,
+    onUpgrade: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KadamSurfaceCard,
+        title = { Text("$featureName is Pro only", color = KadamTextPrimary) },
+        text = {
+            Text(
+                text = "Upgrade to Kadam Cloud Pro to hide sensitive photos, videos, and files inside a locked private vault.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = KadamTextSecondary
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onUpgrade,
+                colors = ButtonDefaults.buttonColors(containerColor = KadamRed, contentColor = Color.White)
+            ) {
+                Text("Upgrade")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Not now", color = KadamTextSecondary)
+            }
         }
     )
 }
@@ -423,7 +801,12 @@ fun ShareLinkResultModal(
 }
 
 @Composable
-fun FileInfoModal(file: CloudFile, onDismiss: () -> Unit) {
+fun FileInfoModal(
+    file: CloudFile,
+    folderName: String? = null,
+    label: String? = null,
+    onDismiss: () -> Unit
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = KadamSurfaceCard,
@@ -434,7 +817,14 @@ fun FileInfoModal(file: CloudFile, onDismiss: () -> Unit) {
                 Text("Size: ${FormatUtils.formatBytes(file.sizeBytes)}", color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium)
                 Text("Type: ${file.mimeType}", color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium)
                 Text("Category: ${file.category}", color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium)
-                Text("Created: ${FormatUtils.formatShortDate(file.createdAt)}", color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium)
+                if (file.durationSeconds != null && file.durationSeconds > 0) {
+                    Text("Duration: ${FormatUtils.formatDuration(file.durationSeconds)}", color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium)
+                }
+                Text("Location: ${folderName ?: "Cloud drive"}", color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium)
+                if (!label.isNullOrBlank()) {
+                    Text("Label: $label", color = KadamRed, style = MaterialTheme.typography.bodyMedium)
+                }
+                Text("Created: ${FormatUtils.formatDateTime(file.createdAt).ifBlank { FormatUtils.formatShortDate(file.createdAt) }}", color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium)
                 Text("Offline pinned: ${if (file.isOffline) "Yes" else "No"}", color = KadamTextSecondary, style = MaterialTheme.typography.bodyMedium)
             }
         },
@@ -464,7 +854,6 @@ fun FullScreenFileViewerDialog(
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
-            // Content viewer by category
             when {
                 file.category == "image" -> {
                     var scale by remember { mutableFloatStateOf(1f) }
@@ -574,7 +963,6 @@ fun FullScreenFileViewerDialog(
                 }
             }
 
-            // Top overlay toolbar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -77,11 +77,14 @@ import com.example.ui.screens.FileInfoModal
 import com.example.ui.screens.FolderActionSheet
 import com.example.ui.screens.FullScreenFileViewerDialog
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LabelPickerModal
 import com.example.ui.screens.MediaScreen
 import com.example.ui.screens.MenuDestination
 import com.example.ui.screens.MenuDetailHost
 import com.example.ui.screens.MenuScreen
 import com.example.ui.screens.MoveToFolderModal
+import com.example.ui.screens.ProOnlyFeatureModal
+import com.example.ui.screens.SendToChatModal
 import com.example.ui.screens.ShareLinkResultModal
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.TextInputModal
@@ -218,6 +221,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     val lastSessionLabel by vm.lastSessionLabel.collectAsStateWithLifecycle()
     val achievementRewards by vm.achievementRewards.collectAsStateWithLifecycle()
     val chatThreads by vm.chatThreads.collectAsStateWithLifecycle()
+    val fileLabels by vm.fileLabels.collectAsStateWithLifecycle()
 
     var bottomTab by remember { mutableIntStateOf(0) } // 0: Home, 1: Drive, 2: Media, 3: Menu
     var driveSubTab by remember { mutableIntStateOf(0) } // 0: Cloud drive, 1: Syncs
@@ -239,10 +243,42 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     var selectedFolderForSheet by remember { mutableStateOf<CloudFolder?>(null) }
     var renameTargetFile by remember { mutableStateOf<CloudFile?>(null) }
     var renameTargetFolder by remember { mutableStateOf<CloudFolder?>(null) }
-    var moveTargetFile by remember { mutableStateOf<CloudFile?>(null) }
+    var moveTargetFiles by remember { mutableStateOf<List<CloudFile>>(emptyList()) }
+    var copyTargetFile by remember { mutableStateOf<CloudFile?>(null) }
+    var labelTargetFiles by remember { mutableStateOf<List<CloudFile>>(emptyList()) }
+    var sendToChatFiles by remember { mutableStateOf<List<CloudFile>>(emptyList()) }
+    var showHideProDialog by remember { mutableStateOf(false) }
     var addToAlbumFile by remember { mutableStateOf<CloudFile?>(null) }
     var infoTargetFile by remember { mutableStateOf<CloudFile?>(null) }
     var generatedShareLink by remember { mutableStateOf<SharedLink?>(null) }
+
+    fun launchOpenExternal(file: CloudFile, local: File?, signed: String?) {
+        val uri = when {
+            local != null && local.exists() -> vm.repository.offlineFileManager.getContentUri(local)
+            !signed.isNullOrBlank() -> Uri.parse(signed)
+            else -> null
+        }
+        if (uri != null) {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, file.mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(intent, "Open ${file.name}"))
+            }.onFailure {
+                vm.showMessage("No app installed to open this file type")
+            }
+        }
+    }
+
+    fun launchShareLinks(title: String, text: String) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Share $title"))
+    }
 
     var pendingScanUri by remember { mutableStateOf<Uri?>(null) }
     var pendingTreeTarget by remember { mutableStateOf("sync") } // "sync", "camera_local", "camera_secondary"
@@ -603,6 +639,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                     )
                     2 -> MediaScreen(
                         uiState = uiState,
+                        fileLabels = fileLabels,
                         cameraUploadsEnabled = cameraUploadsEnabled,
                         hideCameraBanner = hideCameraBanner,
                         gallerySubfolders = gallerySubfolders,
@@ -623,7 +660,19 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                         onEnsureSignedUrl = vm::ensureSignedUrl,
                         onFileClick = vm::openPreview,
                         onFileMoreClick = { selectedFileForSheet = it },
-                        onCreateAlbum = { name, kind -> vm.createAlbum(name, kind) }
+                        onCreateAlbum = { name, kind -> vm.createAlbum(name, kind) },
+                        onBatchDownload = vm::downloadFilesBatch,
+                        onBatchShare = { files ->
+                            vm.shareMultipleFiles(files) { links ->
+                                val title = if (links.size == 1) links.first().itemName else "${links.size} Kadam Cloud items"
+                                val body = links.joinToString("\n\n") { "${it.itemName}\n${it.signedUrl}" }
+                                launchShareLinks(title, body)
+                            }
+                        },
+                        onBatchSendToChat = { files -> sendToChatFiles = files },
+                        onBatchMove = { files -> moveTargetFiles = files },
+                        onBatchToggleFavourite = vm::setFilesFavourite,
+                        onBatchLabel = { files -> labelTargetFiles = files }
                     )
                     3 -> MenuScreen(
                         uiState = uiState,
@@ -684,17 +733,34 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     selectedFileForSheet?.let { file ->
         FileActionSheet(
             file = file,
-            hasAlbums = uiState.albums.isNotEmpty(),
+            signedUrl = uiState.signedUrls[file.id],
+            label = fileLabels[file.id],
             onDismiss = { selectedFileForSheet = null },
-            onOpen = { vm.openPreview(file) },
-            onDownloadOffline = { vm.downloadOffline(file) },
-            onShare = { vm.shareFile(file) { generatedShareLink = it } },
+            onInfo = { infoTargetFile = file },
             onToggleFavourite = { vm.toggleFileFavourite(file) },
-            onAddToAlbum = { addToAlbumFile = file },
+            onLabel = { labelTargetFiles = listOf(file) },
+            onAddToAlbumOrPlaylist = { addToAlbumFile = file },
+            onOpenWith = {
+                vm.resolveOpenWithTarget(file) { local, signed ->
+                    launchOpenExternal(file, local, signed)
+                }
+            },
+            onDownload = { vm.downloadFileToDevice(file) },
+            onCopyToOffline = {
+                if (file.isOffline) vm.removeOffline(file) else vm.downloadOffline(file)
+            },
+            onShareLink = { vm.shareFile(file) { generatedShareLink = it } },
+            onShare = {
+                vm.shareFile(file) { link ->
+                    launchShareLinks(link.itemName, link.signedUrl)
+                }
+            },
+            onSendToChat = { sendToChatFiles = listOf(file) },
             onRename = { renameTargetFile = file },
-            onMove = { moveTargetFile = file },
-            onTrash = { vm.trashFile(file) },
-            onInfo = { infoTargetFile = file }
+            onHideProOnly = { showHideProDialog = true },
+            onMove = { moveTargetFiles = listOf(file) },
+            onCopy = { copyTargetFile = file },
+            onTrash = { vm.trashFile(file) }
         )
     }
 
@@ -741,30 +807,99 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
         )
     }
 
-    moveTargetFile?.let { file ->
+    if (moveTargetFiles.isNotEmpty()) {
         MoveToFolderModal(
+            title = if (moveTargetFiles.size == 1) "Move to folder" else "Move ${moveTargetFiles.size} items",
             folders = uiState.activeFolders,
-            onDismiss = { moveTargetFile = null },
+            onDismiss = { moveTargetFiles = emptyList() },
             onSelectFolder = { targetId ->
-                moveTargetFile = null
-                vm.moveFile(file, targetId)
+                val files = moveTargetFiles
+                moveTargetFiles = emptyList()
+                if (files.size == 1) {
+                    vm.moveFile(files.first(), targetId)
+                } else {
+                    vm.moveFiles(files, targetId)
+                }
+            }
+        )
+    }
+
+    copyTargetFile?.let { file ->
+        MoveToFolderModal(
+            title = "Copy to folder",
+            folders = uiState.activeFolders,
+            onDismiss = { copyTargetFile = null },
+            onSelectFolder = { targetId ->
+                copyTargetFile = null
+                vm.copyFile(file, targetId)
+            }
+        )
+    }
+
+    if (labelTargetFiles.isNotEmpty()) {
+        val currentLabel = if (labelTargetFiles.size == 1) fileLabels[labelTargetFiles.first().id] else null
+        LabelPickerModal(
+            initialLabel = currentLabel,
+            onDismiss = { labelTargetFiles = emptyList() },
+            onApplyLabel = { label ->
+                val ids = labelTargetFiles.map { it.id }
+                labelTargetFiles = emptyList()
+                vm.setFileLabels(ids, label)
+            }
+        )
+    }
+
+    if (sendToChatFiles.isNotEmpty()) {
+        SendToChatModal(
+            itemCount = sendToChatFiles.size,
+            threads = chatThreads,
+            onDismiss = { sendToChatFiles = emptyList() },
+            onSelectThread = { thread, note ->
+                val files = sendToChatFiles
+                sendToChatFiles = emptyList()
+                vm.sendFilesToChat(thread.id, thread.title, thread.contactEmail, files, note)
+            }
+        )
+    }
+
+    if (showHideProDialog) {
+        ProOnlyFeatureModal(
+            featureName = "Hide",
+            onDismiss = { showHideProDialog = false },
+            onUpgrade = {
+                showHideProDialog = false
+                pushMenuDestination(MenuDestination.UPGRADE)
             }
         )
     }
 
     addToAlbumFile?.let { file ->
+        val kind = if (file.category == "video" || file.category == "audio") "playlist" else "album"
         AddToAlbumModal(
             albums = uiState.albums,
+            preferredKind = kind,
             onDismiss = { addToAlbumFile = null },
             onSelectAlbum = { album ->
                 addToAlbumFile = null
                 vm.addFileToAlbum(album.id, file.id)
+            },
+            onCreateNew = { name, createKind ->
+                addToAlbumFile = null
+                vm.createAlbum(name, createKind)
             }
         )
     }
 
     infoTargetFile?.let { file ->
-        FileInfoModal(file = file, onDismiss = { infoTargetFile = null })
+        val folderName = file.folderId?.let { id ->
+            uiState.activeFolders.firstOrNull { it.id == id }?.name
+        }
+        FileInfoModal(
+            file = file,
+            folderName = folderName,
+            label = fileLabels[file.id],
+            onDismiss = { infoTargetFile = null }
+        )
     }
 
     generatedShareLink?.let { link ->
@@ -784,24 +919,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             onToggleFavourite = { vm.toggleFileFavourite(previewFile) },
             onDownloadOffline = { vm.downloadOffline(previewFile) },
             onShare = { vm.shareFile(previewFile) { generatedShareLink = it } },
-            onOpenExternal = { local, signed ->
-                val uri = when {
-                    local != null && local.exists() -> vm.repository.offlineFileManager.getContentUri(local)
-                    !signed.isNullOrBlank() -> Uri.parse(signed)
-                    else -> null
-                }
-                if (uri != null) {
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, previewFile.mimeType)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching {
-                        context.startActivity(Intent.createChooser(intent, "Open ${previewFile.name}"))
-                    }.onFailure {
-                        vm.showMessage("No app installed to open this file type")
-                    }
-                }
-            }
+            onOpenExternal = { local, signed -> launchOpenExternal(previewFile, local, signed) }
         )
     }
 }

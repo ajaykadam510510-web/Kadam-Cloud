@@ -848,6 +848,37 @@ class SupabaseApiClient(
         }
     }
 
+    suspend fun copyStorageObject(
+        accessToken: String,
+        sourcePath: String,
+        destinationPath: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            requireConfigured()
+            val url = "$baseUrl/storage/v1/object/copy"
+            val payload = jsonMapAdapter.toJson(
+                mapOf(
+                    "bucketId" to SupabaseConfig.STORAGE_BUCKET,
+                    "sourceKey" to sourcePath,
+                    "destinationKey" to destinationPath
+                )
+            )
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $accessToken")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { res ->
+                val bodyStr = res.body?.string()
+                if (!res.isSuccessful) {
+                    throw SupabaseException(res.code, parseErrorMessage(bodyStr, res.code))
+                }
+            }
+        }
+    }
+
     suspend fun deleteStorageObject(accessToken: String, storagePath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {

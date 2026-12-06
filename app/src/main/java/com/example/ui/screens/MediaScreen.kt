@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,25 +28,41 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Quickreply
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -62,6 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -76,6 +97,7 @@ import com.example.R
 import com.example.data.model.CloudFile
 import com.example.data.model.MediaAlbum
 import com.example.data.model.MediaTimelineGrouping
+import com.example.data.model.SortDirection
 import com.example.ui.KadamCloudUiState
 import com.example.ui.components.FileListRow
 import com.example.ui.theme.KadamBackground
@@ -84,16 +106,22 @@ import com.example.ui.theme.KadamLinkBlue
 import com.example.ui.theme.KadamOnWhiteAction
 import com.example.ui.theme.KadamRed
 import com.example.ui.theme.KadamStorageGreen
+import com.example.ui.theme.KadamSurface
 import com.example.ui.theme.KadamSurfaceCard
 import com.example.ui.theme.KadamSurfaceElevated
 import com.example.ui.theme.KadamTextPrimary
 import com.example.ui.theme.KadamTextSecondary
 import com.example.ui.theme.KadamWhiteAction
 import com.example.util.FormatUtils
+import com.example.util.MediaFilterUtils
+import com.example.util.VideoDurationFilter
+import com.example.util.VideoSortField
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaScreen(
     uiState: KadamCloudUiState,
+    fileLabels: Map<String, String> = emptyMap(),
     cameraUploadsEnabled: Boolean,
     hideCameraBanner: Boolean,
     gallerySubfolders: Boolean = true,
@@ -104,7 +132,13 @@ fun MediaScreen(
     onEnsureSignedUrl: (CloudFile) -> Unit,
     onFileClick: (CloudFile) -> Unit,
     onFileMoreClick: (CloudFile) -> Unit,
-    onCreateAlbum: (String, String) -> Unit
+    onCreateAlbum: (String, String) -> Unit,
+    onBatchDownload: (List<CloudFile>) -> Unit = {},
+    onBatchShare: (List<CloudFile>) -> Unit = {},
+    onBatchSendToChat: (List<CloudFile>) -> Unit = {},
+    onBatchMove: (List<CloudFile>) -> Unit = {},
+    onBatchToggleFavourite: (List<CloudFile>, Boolean) -> Unit = { _, _ -> },
+    onBatchLabel: (List<CloudFile>) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSearch by remember { mutableStateOf(false) }
@@ -114,15 +148,90 @@ fun MediaScreen(
     var createKind by remember { mutableStateOf("album") }
     var selectedAlbum by remember { mutableStateOf<MediaAlbum?>(null) }
 
+    // Videos tab filters & sort
+    var locationFilterKey by remember { mutableStateOf(MediaFilterUtils.LOCATION_ALL) }
+    var durationFilter by remember { mutableStateOf(VideoDurationFilter.ALL) }
+    var videoSortField by remember { mutableStateOf(VideoSortField.NAME) }
+    var videoSortDir by remember { mutableStateOf(SortDirection.ASC) }
+    var showLocationMenu by remember { mutableStateOf(false) }
+    var showDurationMenu by remember { mutableStateOf(false) }
+    var showVideoSortMenu by remember { mutableStateOf(false) }
+
+    // Multi-selection state
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedFileIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showMultiMoreSheet by remember { mutableStateOf(false) }
+    var showRecentMediaSheet by remember { mutableStateOf(false) }
+
+    fun exitSelection() {
+        isSelectionMode = false
+        selectedFileIds = emptySet()
+        showMultiMoreSheet = false
+    }
+
+    fun toggleFileSelection(fileId: String) {
+        val next = if (fileId in selectedFileIds) selectedFileIds - fileId else selectedFileIds + fileId
+        selectedFileIds = next
+        if (next.isEmpty()) {
+            isSelectionMode = false
+        } else {
+            isSelectionMode = true
+        }
+    }
+
+    fun toggleGroupSelection(groupItems: List<CloudFile>) {
+        val ids = groupItems.map { it.id }.toSet()
+        if (ids.isEmpty()) return
+        val allSelected = ids.all { it in selectedFileIds }
+        val next = if (allSelected) selectedFileIds - ids else selectedFileIds + ids
+        selectedFileIds = next
+        isSelectionMode = true
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        exitSelection()
+    }
+
     val mediaFiles = remember(uiState.activeFiles, searchQuery, gallerySubfolders) {
         val base = uiState.activeFiles.filter {
             (it.category == "image" || it.category == "video") && (gallerySubfolders || it.folderId == null)
         }
         if (searchQuery.isBlank()) base else base.filter { it.name.contains(searchQuery, ignoreCase = true) }
     }
-    val videoFiles = remember(mediaFiles) { mediaFiles.filter { it.category == "video" } }
+    val allVideos = remember(mediaFiles) { mediaFiles.filter { it.category == "video" } }
+    val filteredVideos = remember(allVideos, locationFilterKey, durationFilter, videoSortField, videoSortDir) {
+        MediaFilterUtils.sortVideos(
+            videos = MediaFilterUtils.filterVideos(allVideos, locationFilterKey, durationFilter),
+            sortField = videoSortField,
+            direction = videoSortDir
+        )
+    }
     val audioAndVideo = remember(uiState.activeFiles) {
         uiState.activeFiles.filter { it.category == "audio" || it.category == "video" }
+    }
+    val recentMedia = remember(uiState.activeFiles) {
+        uiState.activeFiles
+            .filter { it.category == "image" || it.category == "video" }
+            .sortedByDescending { it.lastOpenedAt ?: it.updatedAt.ifBlank { it.createdAt } }
+            .take(20)
+    }
+
+    val selectedFiles = remember(uiState.activeFiles, selectedFileIds) {
+        uiState.activeFiles.filter { it.id in selectedFileIds }
+    }
+
+    val folderNameMap = remember(uiState.activeFolders) {
+        uiState.activeFolders.associate { it.id to it.name }
+    }
+    val videoLocationOptions = remember(allVideos, uiState.activeFolders) {
+        val videoFolderIds = allVideos.mapNotNull { it.folderId }.toSet()
+        val folders = uiState.activeFolders.filter { it.id in videoFolderIds }
+        folders
+    }
+    val selectedLocationLabel = when (locationFilterKey) {
+        MediaFilterUtils.LOCATION_ALL -> "All locations"
+        MediaFilterUtils.LOCATION_ROOT -> "Cloud drive"
+        else -> folderNameMap[locationFilterKey] ?: "Folder"
     }
 
     Box(
@@ -131,72 +240,143 @@ fun MediaScreen(
             .background(KadamBackground)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, end = 8.dp, top = 16.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(R.string.nav_media),
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = KadamTextPrimary
-                )
-                Row {
-                    IconButton(
-                        onClick = onPickMediaToUpload,
-                        modifier = Modifier.testTag("media_upload_icon")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CloudUpload,
-                            contentDescription = "Upload media",
-                            tint = if (cameraUploadsEnabled) KadamStorageGreen else KadamTextPrimary
-                        )
-                    }
-                    IconButton(onClick = { showSearch = !showSearch }) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "Search media",
-                            tint = KadamTextPrimary
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { showTopMenu = true }) {
+            // Top Bar (Selection Mode vs Normal Mode)
+            if (isSelectionMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { exitSelection() },
+                            modifier = Modifier.testTag("media_selection_close")
+                        ) {
                             Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "Media options",
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close selection",
                                 tint = KadamTextPrimary
                             )
                         }
-                        DropdownMenu(
-                            expanded = showTopMenu,
-                            onDismissRequest = { showTopMenu = false }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${selectedFileIds.size}",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KadamTextPrimary
+                        )
+                    }
+                    val visibleFiles = when (selectedTab) {
+                        2 -> filteredVideos
+                        else -> mediaFiles
+                    }
+                    IconButton(
+                        onClick = {
+                            val allIds = visibleFiles.map { it.id }.toSet()
+                            selectedFileIds = if (allIds.isNotEmpty() && allIds.all { it in selectedFileIds }) {
+                                emptySet()
+                            } else {
+                                allIds
+                            }
+                        },
+                        modifier = Modifier.testTag("media_selection_all")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SelectAll,
+                            contentDescription = "Select all",
+                            tint = KadamTextPrimary
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 8.dp, top = 16.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.nav_media),
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = KadamTextPrimary
+                    )
+                    Row {
+                        IconButton(
+                            onClick = { showRecentMediaSheet = true },
+                            modifier = Modifier.testTag("media_recent_icon")
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Upload photos & videos") },
-                                onClick = {
-                                    showTopMenu = false
-                                    onPickMediaToUpload()
-                                }
+                            Icon(
+                                imageVector = Icons.Outlined.History,
+                                contentDescription = "Recent media",
+                                tint = KadamTextPrimary
                             )
-                            DropdownMenuItem(
-                                text = { Text("Create album") },
-                                onClick = {
-                                    showTopMenu = false
-                                    createKind = "album"
-                                    showCreateAlbumDialog = true
-                                }
+                        }
+                        IconButton(
+                            onClick = onPickMediaToUpload,
+                            modifier = Modifier.testTag("media_upload_icon")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudUpload,
+                                contentDescription = "Upload media",
+                                tint = if (cameraUploadsEnabled) KadamStorageGreen else KadamTextPrimary
                             )
-                            DropdownMenuItem(
-                                text = { Text("Create playlist") },
-                                onClick = {
-                                    showTopMenu = false
-                                    createKind = "playlist"
-                                    showCreateAlbumDialog = true
-                                }
+                        }
+                        IconButton(
+                            onClick = { showSearch = !showSearch },
+                            modifier = Modifier.testTag("media_search_icon")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search media",
+                                tint = KadamTextPrimary
                             )
+                        }
+                        Box {
+                            IconButton(onClick = { showTopMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "Media options",
+                                    tint = KadamTextPrimary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showTopMenu,
+                                onDismissRequest = { showTopMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Select items") },
+                                    onClick = {
+                                        showTopMenu = false
+                                        isSelectionMode = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Upload photos & videos") },
+                                    onClick = {
+                                        showTopMenu = false
+                                        onPickMediaToUpload()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Create album") },
+                                    onClick = {
+                                        showTopMenu = false
+                                        createKind = "album"
+                                        showCreateAlbumDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Create playlist") },
+                                    onClick = {
+                                        showTopMenu = false
+                                        createKind = "playlist"
+                                        showCreateAlbumDialog = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -209,48 +389,50 @@ fun MediaScreen(
                 stringResource(R.string.media_tab_videos),
                 stringResource(R.string.media_tab_playlists)
             )
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = KadamBackground,
-                contentColor = KadamTextPrimary,
-                indicator = { tabPositions ->
-                    TabRowDefaults.SecondaryIndicator(
-                        modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                        height = 2.5.dp,
-                        color = KadamRed
-                    )
-                },
-                divider = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(KadamDivider)
-                    )
-                }
-            ) {
-                tabs.forEachIndexed { idx, title ->
-                    Tab(
-                        selected = selectedTab == idx,
-                        onClick = {
-                            selectedTab = idx
-                            selectedAlbum = null
-                        },
-                        text = {
-                            Text(
-                                text = title,
-                                maxLines = 1,
-                                fontSize = 14.sp,
-                                fontWeight = if (selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selectedTab == idx) KadamTextPrimary else KadamTextSecondary
-                            )
-                        },
-                        modifier = Modifier.testTag("media_tab_$idx")
-                    )
+            if (!isSelectionMode) {
+                TabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = KadamBackground,
+                    contentColor = KadamTextPrimary,
+                    indicator = { tabPositions ->
+                        TabRowDefaults.SecondaryIndicator(
+                            modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                            height = 2.5.dp,
+                            color = KadamRed
+                        )
+                    },
+                    divider = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(KadamDivider)
+                        )
+                    }
+                ) {
+                    tabs.forEachIndexed { idx, title ->
+                        Tab(
+                            selected = selectedTab == idx,
+                            onClick = {
+                                selectedTab = idx
+                                selectedAlbum = null
+                            },
+                            text = {
+                                Text(
+                                    text = title,
+                                    maxLines = 1,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selectedTab == idx) KadamTextPrimary else KadamTextSecondary
+                                )
+                            },
+                            modifier = Modifier.testTag("media_tab_$idx")
+                        )
+                    }
                 }
             }
 
-            if (showSearch) {
+            if (showSearch && !isSelectionMode) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -282,7 +464,7 @@ fun MediaScreen(
             when (selectedTab) {
                 0 -> {
                     // Timeline Tab
-                    if (!cameraUploadsEnabled && !hideCameraBanner) {
+                    if (!isSelectionMode && !cameraUploadsEnabled && !hideCameraBanner) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -358,24 +540,46 @@ fun MediaScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             grouped.forEach { (header, groupItems) ->
+                                val allGroupSelected = groupItems.isNotEmpty() && groupItems.all { it.id in selectedFileIds }
                                 item(span = { GridItemSpan(3) }) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .clickable(enabled = isSelectionMode) {
+                                                toggleGroupSelection(groupItems)
+                                            }
                                             .padding(horizontal = 16.dp, vertical = 12.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = header,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = KadamTextPrimary
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (isSelectionMode) {
+                                                SelectionCheckbox(
+                                                    checked = allGroupSelected,
+                                                    onClick = { toggleGroupSelection(groupItems) }
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                            }
+                                            Text(
+                                                text = header,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = KadamTextPrimary
+                                            )
+                                        }
                                         Icon(
                                             imageVector = Icons.Filled.GridView,
-                                            contentDescription = null,
+                                            contentDescription = "Cycle grouping",
                                             tint = KadamTextSecondary,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clickable {
+                                                    val next = when (uiState.mediaGrouping) {
+                                                        MediaTimelineGrouping.ALL -> MediaTimelineGrouping.MONTHS
+                                                        MediaTimelineGrouping.MONTHS -> MediaTimelineGrouping.YEARS
+                                                        MediaTimelineGrouping.YEARS -> MediaTimelineGrouping.ALL
+                                                    }
+                                                    onGroupingChange(next)
+                                                }
                                         )
                                     }
                                 }
@@ -386,7 +590,24 @@ fun MediaScreen(
                                     MediaGridTile(
                                         file = media,
                                         signedUrl = uiState.signedUrls[media.id],
-                                        onClick = { onFileClick(media) }
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = media.id in selectedFileIds,
+                                        hasLabel = !fileLabels[media.id].isNullOrBlank(),
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                toggleFileSelection(media.id)
+                                            } else {
+                                                onFileClick(media)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!isSelectionMode) {
+                                                isSelectionMode = true
+                                                selectedFileIds = selectedFileIds + media.id
+                                            } else {
+                                                toggleFileSelection(media.id)
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -423,7 +644,7 @@ fun MediaScreen(
                                 EmptyMediaState(
                                     icon = Icons.Filled.Collections,
                                     title = "Album is empty",
-                                    subtitle = "Open any photo or video menu (⋮) and choose Add to Album.",
+                                    subtitle = "Open any photo or video menu (⋮) and choose Add to album.",
                                     buttonLabel = "Upload photo",
                                     onAction = onPickMediaToUpload
                                 )
@@ -438,7 +659,16 @@ fun MediaScreen(
                                         MediaGridTile(
                                             file = file,
                                             signedUrl = uiState.signedUrls[file.id],
-                                            onClick = { onFileClick(file) }
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = file.id in selectedFileIds,
+                                            hasLabel = !fileLabels[file.id].isNullOrBlank(),
+                                            onClick = {
+                                                if (isSelectionMode) toggleFileSelection(file.id) else onFileClick(file)
+                                            },
+                                            onLongClick = {
+                                                isSelectionMode = true
+                                                selectedFileIds = selectedFileIds + file.id
+                                            }
                                         )
                                     }
                                 }
@@ -511,30 +741,188 @@ fun MediaScreen(
                 }
 
                 2 -> {
-                    // Videos Tab
-                    if (videoFiles.isEmpty()) {
-                        EmptyMediaState(
-                            icon = Icons.Filled.Videocam,
-                            title = "No videos yet",
-                            subtitle = "Videos you upload to Kadam Cloud will appear here.",
-                            buttonLabel = "Upload video",
-                            onAction = onPickMediaToUpload
-                        )
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.fillMaxSize()
+                    // Videos Tab matching screenshot (All locations / All durations / Name ↑ / Video list rows)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Filter Pills Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            items(videoFiles, key = { it.id }) { video ->
-                                LaunchedEffect(video.id) { onEnsureSignedUrl(video) }
-                                MediaGridTile(
-                                    file = video,
-                                    signedUrl = uiState.signedUrls[video.id],
-                                    onClick = { onFileClick(video) }
+                            Box {
+                                FilterDropdownPill(
+                                    label = selectedLocationLabel,
+                                    isActive = locationFilterKey != MediaFilterUtils.LOCATION_ALL,
+                                    onClick = { showLocationMenu = true },
+                                    testTag = "videos_filter_locations"
                                 )
+                                DropdownMenu(
+                                    expanded = showLocationMenu,
+                                    onDismissRequest = { showLocationMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("All locations") },
+                                        onClick = {
+                                            locationFilterKey = MediaFilterUtils.LOCATION_ALL
+                                            showLocationMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Cloud drive (Root)") },
+                                        onClick = {
+                                            locationFilterKey = MediaFilterUtils.LOCATION_ROOT
+                                            showLocationMenu = false
+                                        }
+                                    )
+                                    videoLocationOptions.forEach { folder ->
+                                        DropdownMenuItem(
+                                            text = { Text(folder.name) },
+                                            onClick = {
+                                                locationFilterKey = folder.id
+                                                showLocationMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box {
+                                FilterDropdownPill(
+                                    label = durationFilter.label,
+                                    isActive = durationFilter != VideoDurationFilter.ALL,
+                                    onClick = { showDurationMenu = true },
+                                    testTag = "videos_filter_durations"
+                                )
+                                DropdownMenu(
+                                    expanded = showDurationMenu,
+                                    onDismissRequest = { showDurationMenu = false }
+                                ) {
+                                    VideoDurationFilter.entries.forEach { option ->
+                                        DropdownMenuItem(
+                                            text = { Text(option.label) },
+                                            onClick = {
+                                                durationFilter = option
+                                                showDurationMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Sort Bar ("Name ↑")
+                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showVideoSortMenu = true }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp)
+                                    .testTag("videos_sort_button")
+                            ) {
+                                Text(
+                                    text = videoSortField.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = KadamTextSecondary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = if (videoSortDir == SortDirection.ASC) {
+                                        Icons.Filled.ArrowUpward
+                                    } else {
+                                        Icons.Filled.ArrowDownward
+                                    },
+                                    contentDescription = "Toggle sort direction",
+                                    tint = KadamTextSecondary,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable {
+                                            videoSortDir = if (videoSortDir == SortDirection.ASC) {
+                                                SortDirection.DESC
+                                            } else {
+                                                SortDirection.ASC
+                                            }
+                                        }
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showVideoSortMenu,
+                                onDismissRequest = { showVideoSortMenu = false }
+                            ) {
+                                VideoSortField.entries.forEach { field ->
+                                    DropdownMenuItem(
+                                        text = { Text("Sort by ${field.label}") },
+                                        onClick = {
+                                            if (videoSortField == field) {
+                                                videoSortDir = if (videoSortDir == SortDirection.ASC) {
+                                                    SortDirection.DESC
+                                                } else {
+                                                    SortDirection.ASC
+                                                }
+                                            } else {
+                                                videoSortField = field
+                                            }
+                                            showVideoSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (filteredVideos.isEmpty()) {
+                            val hasFilters = locationFilterKey != MediaFilterUtils.LOCATION_ALL ||
+                                durationFilter != VideoDurationFilter.ALL
+                            EmptyMediaState(
+                                icon = Icons.Filled.Videocam,
+                                title = if (hasFilters) "No matching videos" else "No videos yet",
+                                subtitle = if (hasFilters) {
+                                    "Adjust your location or duration filter to see more videos."
+                                } else {
+                                    "Videos you upload to Kadam Cloud will appear here."
+                                },
+                                buttonLabel = if (hasFilters) "Reset filters" else "Upload video",
+                                onAction = {
+                                    if (hasFilters) {
+                                        locationFilterKey = MediaFilterUtils.LOCATION_ALL
+                                        durationFilter = VideoDurationFilter.ALL
+                                    } else {
+                                        onPickMediaToUpload()
+                                    }
+                                }
+                            )
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 110.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(filteredVideos, key = { it.id }) { video ->
+                                    LaunchedEffect(video.id) { onEnsureSignedUrl(video) }
+                                    VideoListItemRow(
+                                        video = video,
+                                        signedUrl = uiState.signedUrls[video.id],
+                                        label = fileLabels[video.id],
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = video.id in selectedFileIds,
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                toggleFileSelection(video.id)
+                                            } else {
+                                                onFileClick(video)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!isSelectionMode) {
+                                                isSelectionMode = true
+                                                selectedFileIds = selectedFileIds + video.id
+                                            } else {
+                                                toggleFileSelection(video.id)
+                                            }
+                                        },
+                                        onMoreClick = { onFileMoreClick(video) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -624,8 +1012,87 @@ fun MediaScreen(
             }
         }
 
-        // Floating Years | Months | All Pill Selector on Timeline tab (matches screenshot 5)
-        if (selectedTab == 0) {
+        // Bottom Floating Bar: Multi-Selection Action Pill OR Timeline Grouping Pill
+        if (isSelectionMode && selectedFiles.isNotEmpty()) {
+            Surface(
+                color = Color(0xFF28282B),
+                shape = RoundedCornerShape(28.dp),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+                    .testTag("media_multi_select_bar")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            onBatchDownload(selectedFiles)
+                            exitSelection()
+                        },
+                        modifier = Modifier.testTag("multi_action_download")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FileDownload,
+                            contentDescription = "Download",
+                            tint = KadamTextPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            onBatchShare(selectedFiles)
+                            exitSelection()
+                        },
+                        modifier = Modifier.testTag("multi_action_share")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = "Share",
+                            tint = KadamTextPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            onBatchSendToChat(selectedFiles)
+                            exitSelection()
+                        },
+                        modifier = Modifier.testTag("multi_action_chat")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Quickreply,
+                            contentDescription = "Send to chat",
+                            tint = KadamTextPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            onBatchMove(selectedFiles)
+                            exitSelection()
+                        },
+                        modifier = Modifier.testTag("multi_action_move")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenWith,
+                            contentDescription = "Move",
+                            tint = KadamTextPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = { showMultiMoreSheet = true },
+                        modifier = Modifier.testTag("multi_action_more")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "More actions",
+                            tint = KadamTextPrimary
+                        )
+                    }
+                }
+            }
+        } else if (selectedTab == 0 && !isSelectionMode) {
             Surface(
                 color = Color(0xFF28282B),
                 shape = RoundedCornerShape(24.dp),
@@ -658,6 +1125,91 @@ fun MediaScreen(
         }
     }
 
+    if (showMultiMoreSheet && selectedFiles.isNotEmpty()) {
+        val allFavourite = selectedFiles.all { it.isFavourite }
+        ModalBottomSheet(
+            onDismissRequest = { showMultiMoreSheet = false },
+            containerColor = KadamSurface
+        ) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                MultiSelectSheetRow(Icons.Outlined.FileDownload, "Download") {
+                    showMultiMoreSheet = false
+                    onBatchDownload(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(Icons.Outlined.Quickreply, "Send to chat") {
+                    showMultiMoreSheet = false
+                    onBatchSendToChat(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(Icons.Outlined.Share, "Share") {
+                    showMultiMoreSheet = false
+                    onBatchShare(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(Icons.Filled.OpenWith, "Move") {
+                    showMultiMoreSheet = false
+                    onBatchMove(selectedFiles)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(
+                    icon = if (allFavourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    label = if (allFavourite) "Remove from Favourites" else "Favourite"
+                ) {
+                    showMultiMoreSheet = false
+                    onBatchToggleFavourite(selectedFiles, !allFavourite)
+                    exitSelection()
+                }
+                MultiSelectSheetRow(Icons.AutoMirrored.Outlined.Label, "Label") {
+                    showMultiMoreSheet = false
+                    onBatchLabel(selectedFiles)
+                    exitSelection()
+                }
+            }
+        }
+    }
+
+    if (showRecentMediaSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showRecentMediaSheet = false },
+            containerColor = KadamSurface
+        ) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                Text(
+                    text = "Recent media",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = KadamTextPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+                if (recentMedia.isEmpty()) {
+                    Text(
+                        text = "No recently opened or uploaded media yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = KadamTextSecondary,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.height(340.dp)) {
+                        items(recentMedia, key = { "rec_${it.id}" }) { media ->
+                            FileListRow(
+                                file = media,
+                                signedUrl = uiState.signedUrls[media.id],
+                                onClick = {
+                                    showRecentMediaSheet = false
+                                    onFileClick(media)
+                                },
+                                onMoreClick = {
+                                    showRecentMediaSheet = false
+                                    onFileMoreClick(media)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showCreateAlbumDialog) {
         TextInputModal(
             title = if (createKind == "playlist") "New playlist" else "New album",
@@ -673,16 +1225,234 @@ fun MediaScreen(
 }
 
 @Composable
+private fun FilterDropdownPill(
+    label: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        color = if (isActive) KadamSurfaceElevated else Color(0xFF232326),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .then(
+                if (isActive) Modifier.border(1.dp, KadamRed.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                else Modifier
+            )
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = KadamTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = KadamTextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VideoListItemRow(
+    video: CloudFile,
+    signedUrl: String?,
+    label: String?,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMoreClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (isSelected) KadamSurfaceElevated.copy(alpha = 0.7f) else Color.Transparent)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("video_row_${video.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(116.dp)
+                .height(66.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(KadamSurfaceElevated)
+                .then(
+                    if (isSelected) Modifier.border(2.dp, Color(0xFFE7DFCF), RoundedCornerShape(8.dp))
+                    else Modifier
+                )
+        ) {
+            if (!signedUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = signedUrl,
+                    contentDescription = video.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.Videocam,
+                    contentDescription = null,
+                    tint = KadamTextSecondary,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(28.dp)
+                )
+            }
+
+            // Centered translucent white play circle matching screenshot
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.9f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "Play video",
+                    tint = Color(0xFF1A1A1D),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            // Bottom-right dark duration badge
+            Surface(
+                color = Color.Black.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+            ) {
+                Text(
+                    text = FormatUtils.formatDuration(video.durationSeconds),
+                    fontSize = 11.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+
+            if (isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                ) {
+                    SelectionCheckbox(checked = isSelected, onClick = onClick)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = video.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = KadamTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = FormatUtils.formatBytes(video.sizeBytes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KadamTextSecondary,
+                    maxLines = 1
+                )
+                if (video.isFavourite) {
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = "Favourite",
+                        tint = KadamRed,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                if (video.isOffline) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = "Offline",
+                        tint = KadamStorageGreen,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                if (!label.isNullOrBlank()) {
+                    Surface(
+                        color = KadamRed.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(4.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            color = KadamRed,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        IconButton(
+            onClick = onMoreClick,
+            modifier = Modifier.testTag("video_more_${video.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = "Video options",
+                tint = KadamTextSecondary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun MediaGridTile(
     file: CloudFile,
     signedUrl: String?,
-    onClick: () -> Unit
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    hasLabel: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .background(KadamSurfaceElevated)
-            .clickable(onClick = onClick)
+            .then(
+                if (isSelected) Modifier.border(2.5.dp, Color(0xFFE7DFCF))
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .testTag("media_tile_${file.id}")
     ) {
         if (!signedUrl.isNullOrBlank()) {
@@ -693,21 +1463,49 @@ private fun MediaGridTile(
                 modifier = Modifier.fillMaxSize()
             )
         }
-        if (file.category == "video") {
+        if (isSelected) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f)),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.25f))
+            )
+        }
+        if (isSelectionMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "Play video",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
+                SelectionCheckbox(checked = isSelected, onClick = onClick)
+            }
+        }
+        if (hasLabel) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(KadamRed)
+            )
+        }
+        if (file.category == "video") {
+            if (!isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Play video",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             Surface(
                 color = Color.Black.copy(alpha = 0.72f),
@@ -725,6 +1523,55 @@ private fun MediaGridTile(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionCheckbox(
+    checked: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (checked) Color(0xFFE7DFCF) else Color.Black.copy(alpha = 0.35f))
+            .border(
+                width = 1.6.dp,
+                color = if (checked) Color(0xFFE7DFCF) else Color(0xFFB5B5BA),
+                shape = RoundedCornerShape(4.dp)
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (checked) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = "Selected",
+                tint = Color(0xFF1A1A1D),
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MultiSelectSheetRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = KadamTextPrimary,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(18.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
     }
 }
 
@@ -753,7 +1600,7 @@ private fun TimelinePillButton(
 
 @Composable
 private fun EmptyMediaState(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     subtitle: String,
     buttonLabel: String,

@@ -105,6 +105,7 @@ class KadamCloudRepository(
     val lastSessionLabelFlow: Flow<String> = sessionStore.lastSessionLabelFlow
     val achievementRewardsFlow: Flow<AchievementRewards> = sessionStore.achievementRewardsFlow
     val chatThreadsFlow: Flow<List<ChatThread>> = sessionStore.chatThreadsFlow
+    val fileLabelsFlow: Flow<Map<String, String>> = sessionStore.fileLabelsFlow
 
     suspend fun incrementAchievementInvite() = sessionStore.incrementAchievementInvite()
     suspend fun startVpnTrialReward() = sessionStore.startVpnTrialReward()
@@ -114,6 +115,8 @@ class KadamCloudRepository(
     suspend fun ensureChatThread(threadId: String, title: String, contactEmail: String?) =
         sessionStore.ensureChatThread(threadId, title, contactEmail)
     suspend fun clearChatThread(threadId: String) = sessionStore.clearChatThread(threadId)
+    suspend fun setFileLabels(fileIds: Collection<String>, label: String?) =
+        sessionStore.setFileLabels(fileIds, label)
 
     suspend fun setCameraUploadsEnabled(enabled: Boolean) = sessionStore.setCameraUploadsEnabled(enabled)
     suspend fun setSyncConnectionType(type: String) = sessionStore.setSyncConnectionType(type)
@@ -341,11 +344,53 @@ class KadamCloudRepository(
         )
     }
 
+    suspend fun copyFile(file: CloudFile, targetFolderId: String?): Result<CloudFile> = withValidSession { session ->
+        val destName = if (targetFolderId == file.folderId) {
+            val dotIdx = file.name.lastIndexOf('.')
+            if (dotIdx > 0) {
+                "${file.name.substring(0, dotIdx)} (copy)${file.name.substring(dotIdx)}"
+            } else {
+                "${file.name} (copy)"
+            }
+        } else {
+            file.name
+        }
+        val safeName = destName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val destPath = "${session.userId}/${UUID.randomUUID()}_$safeName"
+        val copyRes = api.copyStorageObject(session.accessToken, file.storagePath, destPath)
+        if (copyRes.isFailure) {
+            return@withValidSession Result.failure(copyRes.exceptionOrNull()!!)
+        }
+        val metaRes = api.insertFileMetadata(
+            accessToken = session.accessToken,
+            userId = session.userId,
+            folderId = targetFolderId,
+            name = destName,
+            storagePath = destPath,
+            mimeType = file.mimeType,
+            sizeBytes = file.sizeBytes,
+            category = file.category,
+            durationSeconds = file.durationSeconds
+        )
+        if (metaRes.isFailure) {
+            api.deleteStorageObject(session.accessToken, destPath)
+        }
+        metaRes
+    }
+
     suspend fun toggleFileFavourite(file: CloudFile): Result<CloudFile> = withValidSession {
         api.updateFile(
             it.accessToken,
             file.id,
             mapOf("is_favourite" to !file.isFavourite, "updated_at" to FormatUtils.currentIsoUtc())
+        )
+    }
+
+    suspend fun setFileFavourite(file: CloudFile, isFavourite: Boolean): Result<CloudFile> = withValidSession {
+        api.updateFile(
+            it.accessToken,
+            file.id,
+            mapOf("is_favourite" to isFavourite, "updated_at" to FormatUtils.currentIsoUtc())
         )
     }
 

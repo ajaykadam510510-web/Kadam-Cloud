@@ -148,6 +148,9 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
     val chatThreads: StateFlow<List<ChatThread>> = repository.chatThreadsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val fileLabels: StateFlow<Map<String, String>> = repository.fileLabelsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     private val _debrisCacheBytes = MutableStateFlow(repository.offlineFileManager.totalDebrisCacheBytes())
     val debrisCacheBytes: StateFlow<Long> = _debrisCacheBytes.asStateFlow()
 
@@ -764,6 +767,52 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         showMessage("Downloading \"${file.name}\"...")
     }
 
+    fun downloadFileToDevice(file: CloudFile) {
+        repository.enqueueDownload(file, saveOffline = false) { downloaded ->
+            showMessage("Downloaded \"${file.name}\" (${downloaded.name})")
+        }
+        showMessage("Downloading \"${file.name}\"...")
+    }
+
+    fun downloadFilesBatch(files: List<CloudFile>) {
+        if (files.isEmpty()) return
+        files.forEach { file ->
+            repository.enqueueDownload(file, saveOffline = true) {
+                _uiState.update { s ->
+                    s.copy(files = s.files.map { if (it.id == file.id) it.copy(isOffline = true) else it })
+                }
+            }
+        }
+        showMessage(
+            if (files.size == 1) "Downloading \"${files.first().name}\"..."
+            else "Downloading ${files.size} items..."
+        )
+    }
+
+    fun resolveOpenWithTarget(file: CloudFile, onReady: (File?, String?) -> Unit) {
+        viewModelScope.launch {
+            val offlineFile = repository.offlineFileManager.getOfflineFile(file.id, file.name)
+            if (offlineFile.exists() && offlineFile.length() > 0L) {
+                onReady(offlineFile, null)
+                return@launch
+            }
+            val cachedUrl = _uiState.value.signedUrls[file.id]
+            if (!cachedUrl.isNullOrBlank()) {
+                onReady(null, cachedUrl)
+                return@launch
+            }
+            repository.getSignedUrl(file, 3600).fold(
+                onSuccess = { url ->
+                    _uiState.update { s -> s.copy(signedUrls = s.signedUrls + (file.id to url)) }
+                    onReady(null, url)
+                },
+                onFailure = {
+                    showMessage(it.message ?: "Unable to prepare file for external app")
+                }
+            )
+        }
+    }
+
     fun removeOffline(file: CloudFile) {
         viewModelScope.launch {
             repository.setFileOfflineFlag(file, false).fold(
@@ -836,6 +885,41 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun moveFiles(files: List<CloudFile>, targetFolderId: String?) {
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            var movedCount = 0
+            files.forEach { file ->
+                repository.moveFile(file.id, targetFolderId).onSuccess { updated ->
+                    movedCount++
+                    _uiState.update { s ->
+                        s.copy(files = s.files.map { if (it.id == updated.id) updated else it })
+                    }
+                }
+            }
+            if (movedCount > 0) {
+                showMessage("Moved $movedCount item${if (movedCount == 1) "" else "s"}")
+            } else {
+                showMessage("Unable to move selected items")
+            }
+        }
+    }
+
+    fun copyFile(file: CloudFile, targetFolderId: String?) {
+        viewModelScope.launch {
+            repository.copyFile(file, targetFolderId).fold(
+                onSuccess = { created ->
+                    _uiState.update { s -> s.copy(files = listOf(created) + s.files) }
+                    if (created.category == "image" || created.category == "video") {
+                        ensureSignedUrl(created)
+                    }
+                    showMessage("Copied as \"${created.name}\"")
+                },
+                onFailure = { showMessage(it.message ?: "Copy failed") }
+            )
+        }
+    }
+
     fun toggleFileFavourite(file: CloudFile) {
         viewModelScope.launch {
             repository.toggleFileFavourite(file).fold(
@@ -845,6 +929,41 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 },
                 onFailure = { showMessage(it.message ?: "Action failed") }
+            )
+        }
+    }
+
+    fun setFilesFavourite(files: List<CloudFile>, makeFavourite: Boolean) {
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            var updatedCount = 0
+            files.forEach { file ->
+                if (file.isFavourite != makeFavourite) {
+                    repository.setFileFavourite(file, makeFavourite).onSuccess { updated ->
+                        updatedCount++
+                        _uiState.update { s ->
+                            s.copy(files = s.files.map { if (it.id == updated.id) updated else it })
+                        }
+                    }
+                } else {
+                    updatedCount++
+                }
+            }
+            showMessage(
+                if (makeFavourite) "Added $updatedCount item${if (updatedCount == 1) "" else "s"} to Favourites"
+                else "Removed $updatedCount item${if (updatedCount == 1) "" else "s"} from Favourites"
+            )
+        }
+    }
+
+    fun setFileLabels(fileIds: Collection<String>, label: String?) {
+        if (fileIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.setFileLabels(fileIds, label)
+            val trimmed = label?.trim().orEmpty()
+            showMessage(
+                if (trimmed.isBlank()) "Label removed"
+                else "Labeled as \"$trimmed\""
             )
         }
     }
@@ -1222,6 +1341,50 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             repository.clearChatThread(threadId)
             showMessage("Conversation history cleared")
+        }
+    }
+
+    fun shareMultipleFiles(files: List<CloudFile>, onLinksReady: (List<SharedLink>) -> Unit) {
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            val links = mutableListOf<SharedLink>()
+            files.forEach { file ->
+                repository.createShareLinkForFile(file, expiresInDays = 7).onSuccess { link ->
+                    links.add(link)
+                }
+            }
+            if (links.isNotEmpty()) {
+                _uiState.update { s -> s.copy(sharedLinks = links + s.sharedLinks) }
+                onLinksReady(links)
+            } else {
+                showMessage("Unable to prepare share link")
+            }
+        }
+    }
+
+    fun sendFilesToChat(
+        threadId: String,
+        title: String,
+        contactEmail: String?,
+        files: List<CloudFile>,
+        note: String = ""
+    ) {
+        if (files.isEmpty()) return
+        viewModelScope.launch {
+            val lines = mutableListOf<String>()
+            if (note.isNotBlank()) {
+                lines.add(note.trim())
+            }
+            files.forEach { file ->
+                val url = repository.getSignedUrl(file, 86400).getOrNull()
+                if (!url.isNullOrBlank()) {
+                    lines.add("📎 ${file.name}\n$url")
+                } else {
+                    lines.add("📎 ${file.name}")
+                }
+            }
+            repository.sendChatMessage(threadId, title, contactEmail, lines.joinToString("\n\n"))
+            showMessage("Sent ${files.size} item${if (files.size == 1) "" else "s"} to $title")
         }
     }
 }

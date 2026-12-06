@@ -73,11 +73,15 @@ class SessionStore(private val context: Context) {
         val ACH_VPN_TRIAL = booleanPreferencesKey("ach_vpn_trial")
         val ACH_PASS_TRIAL = booleanPreferencesKey("ach_pass_trial")
         val CHAT_THREADS_JSON = stringPreferencesKey("chat_threads_json")
+        val FILE_LABELS_JSON = stringPreferencesKey("file_labels_json")
     }
 
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val chatThreadsAdapter = moshi.adapter<List<ChatThread>>(
         Types.newParameterizedType(List::class.java, ChatThread::class.java)
+    )
+    private val fileLabelsAdapter = moshi.adapter<Map<String, String>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, String::class.java)
     )
 
     val sessionFlow: Flow<AuthSession?> = context.dataStore.data.map { prefs ->
@@ -199,6 +203,13 @@ class SessionStore(private val context: Context) {
                     )
                 ) + decoded
             }
+        }
+
+    val fileLabelsFlow: Flow<Map<String, String>> =
+        context.dataStore.data.map { prefs ->
+            val raw = prefs[Keys.FILE_LABELS_JSON]
+            if (raw.isNullOrBlank()) emptyMap()
+            else runCatching { fileLabelsAdapter.fromJson(raw) }.getOrNull().orEmpty()
         }
 
     suspend fun getSession(): AuthSession? = sessionFlow.first()
@@ -459,5 +470,15 @@ class SessionStore(private val context: Context) {
             else t
         }
         context.dataStore.edit { it[Keys.CHAT_THREADS_JSON] = chatThreadsAdapter.toJson(current) }
+    }
+
+    suspend fun setFileLabels(fileIds: Collection<String>, label: String?) {
+        if (fileIds.isEmpty()) return
+        val current = fileLabelsFlow.first().toMutableMap()
+        val normalized = label?.trim().orEmpty()
+        fileIds.forEach { id ->
+            if (normalized.isBlank()) current.remove(id) else current[id] = normalized
+        }
+        context.dataStore.edit { it[Keys.FILE_LABELS_JSON] = fileLabelsAdapter.toJson(current) }
     }
 }
