@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Delete
@@ -85,6 +86,7 @@ enum class MenuDestination {
     CAMERA_UPLOADS,
     SYNC_AND_BACKUP,
     CHAT_SETTINGS,
+    CHATS,
     NOTIFICATIONS
 }
 
@@ -232,6 +234,12 @@ fun MenuScreen(
                 subtitle = if (uiState.contacts.isNotEmpty()) "${uiState.contacts.size} contacts" else null,
                 onClick = { onNavigate(MenuDestination.CONTACTS) },
                 tag = "menu_contacts"
+            )
+            MenuRow(
+                icon = Icons.Outlined.ChatBubbleOutline,
+                title = "Chats",
+                onClick = { onNavigate(MenuDestination.CHATS) },
+                tag = "menu_chats"
             )
             MenuRow(
                 icon = Icons.Outlined.RocketLaunch,

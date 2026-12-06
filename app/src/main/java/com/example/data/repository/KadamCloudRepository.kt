@@ -13,10 +13,12 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.example.data.local.OfflineFileManager
 import com.example.data.local.SessionStore
+import com.example.data.model.AchievementRewards
 import com.example.data.model.AlbumItem
 import com.example.data.model.AuthSession
 import com.example.data.model.CameraUploadSettings
 import com.example.data.model.ChatSettings
+import com.example.data.model.ChatThread
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.ContactItem
@@ -76,6 +78,17 @@ class KadamCloudRepository(
     val syncBackupSettingsFlow: Flow<SyncBackupSettings> = sessionStore.syncBackupSettingsFlow
     val chatSettingsFlow: Flow<ChatSettings> = sessionStore.chatSettingsFlow
     val lastSessionLabelFlow: Flow<String> = sessionStore.lastSessionLabelFlow
+    val achievementRewardsFlow: Flow<AchievementRewards> = sessionStore.achievementRewardsFlow
+    val chatThreadsFlow: Flow<List<ChatThread>> = sessionStore.chatThreadsFlow
+
+    suspend fun incrementAchievementInvite() = sessionStore.incrementAchievementInvite()
+    suspend fun startVpnTrialReward() = sessionStore.startVpnTrialReward()
+    suspend fun startPassTrialReward() = sessionStore.startPassTrialReward()
+    suspend fun sendChatMessage(threadId: String, title: String, contactEmail: String?, text: String) =
+        sessionStore.sendChatMessage(threadId, title, contactEmail, text)
+    suspend fun ensureChatThread(threadId: String, title: String, contactEmail: String?) =
+        sessionStore.ensureChatThread(threadId, title, contactEmail)
+    suspend fun clearChatThread(threadId: String) = sessionStore.clearChatThread(threadId)
 
     suspend fun setCameraUploadsEnabled(enabled: Boolean) = sessionStore.setCameraUploadsEnabled(enabled)
     suspend fun setSyncConnectionType(type: String) = sessionStore.setSyncConnectionType(type)

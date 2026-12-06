@@ -8,10 +8,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AchievementRewards
 import com.example.data.model.AuthSession
 import com.example.data.model.CameraUploadSettings
+import com.example.data.model.ChatMessage
 import com.example.data.model.ChatSettings
+import com.example.data.model.ChatThread
 import com.example.data.model.SyncBackupSettings
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import androidx.datastore.preferences.core.intPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -62,7 +69,16 @@ class SessionStore(private val context: Context) {
         val CHAT_LINK_PREVIEWS = booleanPreferencesKey("chat_link_previews")
         val LAST_SESSION_LABEL = stringPreferencesKey("last_session_label")
         val RECOVERY_KEY = stringPreferencesKey("recovery_key")
+        val ACH_INVITES_SENT = intPreferencesKey("ach_invites_sent")
+        val ACH_VPN_TRIAL = booleanPreferencesKey("ach_vpn_trial")
+        val ACH_PASS_TRIAL = booleanPreferencesKey("ach_pass_trial")
+        val CHAT_THREADS_JSON = stringPreferencesKey("chat_threads_json")
     }
+
+    private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val chatThreadsAdapter = moshi.adapter<List<ChatThread>>(
+        Types.newParameterizedType(List::class.java, ChatThread::class.java)
+    )
 
     val sessionFlow: Flow<AuthSession?> = context.dataStore.data.map { prefs ->
         val access = prefs[Keys.ACCESS_TOKEN] ?: return@map null
@@ -150,6 +166,40 @@ class SessionStore(private val context: Context) {
 
     val recoveryKeyFlow: Flow<String> =
         context.dataStore.data.map { it[Keys.RECOVERY_KEY] ?: "" }
+
+    val achievementRewardsFlow: Flow<AchievementRewards> =
+        context.dataStore.data.map { prefs ->
+            AchievementRewards(
+                invitationsSent = prefs[Keys.ACH_INVITES_SENT] ?: 0,
+                vpnTrialStarted = prefs[Keys.ACH_VPN_TRIAL] ?: false,
+                passTrialStarted = prefs[Keys.ACH_PASS_TRIAL] ?: false
+            )
+        }
+
+    val chatThreadsFlow: Flow<List<ChatThread>> =
+        context.dataStore.data.map { prefs ->
+            val raw = prefs[Keys.CHAT_THREADS_JSON]
+            val decoded = if (!raw.isNullOrBlank()) {
+                runCatching { chatThreadsAdapter.fromJson(raw) }.getOrNull().orEmpty()
+            } else {
+                emptyList()
+            }
+            if (decoded.any { it.isNoteToSelf }) {
+                decoded
+            } else {
+                val nowLabel = java.text.SimpleDateFormat("d/M/yyyy, h:mm a", java.util.Locale.getDefault())
+                    .format(java.util.Date())
+                listOf(
+                    ChatThread(
+                        id = "note_to_self",
+                        title = "Note to self",
+                        subtitle = "No conversation history",
+                        updatedAtLabel = nowLabel,
+                        isNoteToSelf = true
+                    )
+                ) + decoded
+            }
+        }
 
     suspend fun getSession(): AuthSession? = sessionFlow.first()
 
@@ -331,5 +381,83 @@ class SessionStore(private val context: Context) {
             .joinToString("-")
         context.dataStore.edit { it[Keys.RECOVERY_KEY] = seed }
         return seed
+    }
+
+    suspend fun incrementAchievementInvite() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ACH_INVITES_SENT] = (prefs[Keys.ACH_INVITES_SENT] ?: 0) + 1
+        }
+    }
+
+    suspend fun startVpnTrialReward() {
+        context.dataStore.edit { it[Keys.ACH_VPN_TRIAL] = true }
+    }
+
+    suspend fun startPassTrialReward() {
+        context.dataStore.edit { it[Keys.ACH_PASS_TRIAL] = true }
+    }
+
+    suspend fun sendChatMessage(threadId: String, title: String, contactEmail: String?, text: String) {
+        val current = chatThreadsFlow.first().toMutableList()
+        val nowLabel = java.text.SimpleDateFormat("d/M/yyyy, h:mm a", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        val msg = ChatMessage(
+            id = java.util.UUID.randomUUID().toString(),
+            threadId = threadId,
+            senderName = "You",
+            text = text,
+            timestampLabel = nowLabel,
+            isFromMe = true
+        )
+        val idx = current.indexOfFirst { it.id == threadId }
+        if (idx >= 0) {
+            val existing = current[idx]
+            current[idx] = existing.copy(
+                subtitle = text,
+                updatedAtLabel = nowLabel,
+                messages = existing.messages + msg
+            )
+        } else {
+            current.add(
+                ChatThread(
+                    id = threadId,
+                    title = title,
+                    subtitle = text,
+                    updatedAtLabel = nowLabel,
+                    isNoteToSelf = threadId == "note_to_self",
+                    contactEmail = contactEmail,
+                    messages = listOf(msg)
+                )
+            )
+        }
+        context.dataStore.edit { it[Keys.CHAT_THREADS_JSON] = chatThreadsAdapter.toJson(current) }
+    }
+
+    suspend fun ensureChatThread(threadId: String, title: String, contactEmail: String?) {
+        val current = chatThreadsFlow.first().toMutableList()
+        if (current.none { it.id == threadId }) {
+            val nowLabel = java.text.SimpleDateFormat("d/M/yyyy, h:mm a", java.util.Locale.getDefault())
+                .format(java.util.Date())
+            current.add(
+                ChatThread(
+                    id = threadId,
+                    title = title,
+                    subtitle = "No conversation history",
+                    updatedAtLabel = nowLabel,
+                    isNoteToSelf = false,
+                    contactEmail = contactEmail,
+                    messages = emptyList()
+                )
+            )
+            context.dataStore.edit { it[Keys.CHAT_THREADS_JSON] = chatThreadsAdapter.toJson(current) }
+        }
+    }
+
+    suspend fun clearChatThread(threadId: String) {
+        val current = chatThreadsFlow.first().map { t ->
+            if (t.id == threadId) t.copy(subtitle = "No conversation history", messages = emptyList())
+            else t
+        }
+        context.dataStore.edit { it[Keys.CHAT_THREADS_JSON] = chatThreadsAdapter.toJson(current) }
     }
 }

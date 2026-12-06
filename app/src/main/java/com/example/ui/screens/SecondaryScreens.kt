@@ -187,6 +187,15 @@ fun MenuDetailHost(
     onOpenContactsFromAccount: () -> Unit = {},
     onOpenAchievementsFromAccount: () -> Unit = {},
     onLogOut: () -> Unit = {},
+    achievementRewards: com.example.data.model.AchievementRewards = com.example.data.model.AchievementRewards(),
+    onRecordAchievementInvite: () -> Unit = {},
+    onStartVpnTrial: () -> Unit = {},
+    onStartPassTrial: () -> Unit = {},
+    chatThreads: List<com.example.data.model.ChatThread> = emptyList(),
+    onSendChatMessage: (String, String, String?, String) -> Unit = { _, _, _, _ -> },
+    onStartContactChat: (ContactItem) -> Unit = {},
+    onClearChatThread: (String) -> Unit = {},
+    onOpenDriveSyncs: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -229,6 +238,90 @@ fun MenuDetailHost(
         return
     }
 
+    when (destination) {
+        MenuDestination.SHARED_ITEMS -> {
+            SharedItemsScreen(
+                links = uiState.sharedLinks,
+                onBack = onBack,
+                onRevokeLink = onRevokeLink,
+                onShowMessage = onShowMessage
+            )
+            return
+        }
+        MenuDestination.ACHIEVEMENTS -> {
+            AchievementsScreen(
+                rewards = achievementRewards,
+                onBack = onBack,
+                onInviteSent = onRecordAchievementInvite,
+                onStartVpnTrial = onStartVpnTrial,
+                onStartPassTrial = onStartPassTrial,
+                onShowMessage = onShowMessage
+            )
+            return
+        }
+        MenuDestination.CONTACTS -> {
+            ContactsScreen(
+                contacts = uiState.contacts,
+                onBack = onBack,
+                onAddContact = onAddContact,
+                onDeleteContact = onDeleteContact,
+                onShowMessage = onShowMessage
+            )
+            return
+        }
+        MenuDestination.DEVICE_CENTRE -> {
+            DeviceCentreScreen(
+                offlineBytes = offlineBytesUsed,
+                syncCount = uiState.syncConfigs.size,
+                cameraUploadsEnabled = cameraUploadsEnabled,
+                onBack = onBack,
+                onOpenSyncs = onOpenDriveSyncs,
+                onOpenCameraUploads = onOpenCameraUploadsFromSettings,
+                onShowMessage = onShowMessage
+            )
+            return
+        }
+        MenuDestination.TRANSFERS -> {
+            TransfersScreen(
+                transfers = transfers,
+                onBack = onBack,
+                onRetry = onRetryTransfer,
+                onCancel = onCancelTransfer,
+                onClearDone = onClearTransfers
+            )
+            return
+        }
+        MenuDestination.FAVOURITES -> {
+            FavouritesScreen(
+                favFolders = uiState.activeFolders.filter { it.isFavourite },
+                favFiles = uiState.activeFiles.filter { it.isFavourite },
+                signedUrls = uiState.signedUrls,
+                onBack = onBack,
+                onFolderClick = onFolderClick,
+                onFolderMoreClick = onFolderMoreClick,
+                onFileClick = onFileClick,
+                onFileMoreClick = onFileMoreClick
+            )
+            return
+        }
+        MenuDestination.CHATS -> {
+            ChatsScreen(
+                chatSettings = chatSettings,
+                threads = chatThreads,
+                contacts = uiState.contacts,
+                onBack = onBack,
+                onSetStatus = onSetChatStatus,
+                onOpenChatSettings = onOpenChatFromSettings,
+                onSendMessage = onSendChatMessage,
+                onStartContactChat = onStartContactChat,
+                onClearThread = onClearChatThread,
+                onShowMessage = onShowMessage
+            )
+            return
+        }
+        else -> Unit
+    }
+
     val title = when (destination) {
         MenuDestination.PROFILE -> "Account"
         MenuDestination.EDIT_PROFILE -> "Edit account"
@@ -246,6 +339,7 @@ fun MenuDetailHost(
         MenuDestination.CAMERA_UPLOADS -> "Camera uploads"
         MenuDestination.SYNC_AND_BACKUP -> "Sync and backup"
         MenuDestination.CHAT_SETTINGS -> "Chat"
+        MenuDestination.CHATS -> "Chats"
         MenuDestination.NOTIFICATIONS -> "Activity"
     }
 
@@ -307,7 +401,6 @@ fun MenuDetailHost(
 
         when (destination) {
             MenuDestination.STORAGE -> StorageDetailView(storageBreakdown, offlineBytesUsed, onClearCache)
-            MenuDestination.TRANSFERS -> TransfersDetailView(transfers, onRetryTransfer, onCancelTransfer)
             MenuDestination.RUBBISH_BIN -> RubbishBinDetailView(
                 trashedFolders = uiState.trashedFolders,
                 trashedFiles = uiState.trashedFiles,
@@ -316,33 +409,12 @@ fun MenuDetailHost(
                 onRestoreFile = onRestoreFile,
                 onDeleteFileForever = onDeleteFileForever
             )
-            MenuDestination.FAVOURITES -> FavouritesDetailView(
-                favFolders = uiState.activeFolders.filter { it.isFavourite },
-                favFiles = uiState.activeFiles.filter { it.isFavourite },
-                signedUrls = uiState.signedUrls,
-                onFolderClick = onFolderClick,
-                onFolderMoreClick = onFolderMoreClick,
-                onFileClick = onFileClick,
-                onFileMoreClick = onFileMoreClick
-            )
             MenuDestination.OFFLINE_FILES -> OfflineFilesDetailView(
                 offlineFiles = uiState.activeFiles.filter { it.isOffline },
                 signedUrls = uiState.signedUrls,
                 onFileClick = onFileClick,
                 onRemoveOffline = onRemoveOffline
             )
-            MenuDestination.SHARED_ITEMS -> SharedItemsDetailView(
-                links = uiState.sharedLinks,
-                onRevokeLink = onRevokeLink,
-                onShowMessage = onShowMessage
-            )
-            MenuDestination.CONTACTS -> ContactsDetailView(
-                contacts = uiState.contacts,
-                onAddContact = onAddContact,
-                onDeleteContact = onDeleteContact
-            )
-            MenuDestination.ACHIEVEMENTS -> AchievementsDetailView(uiState)
-            MenuDestination.DEVICE_CENTRE -> DeviceCentreDetailView(offlineBytesUsed, uiState.syncConfigs.size)
             MenuDestination.SETTINGS -> SettingsDetailView(
                 themeMode = themeMode,
                 cameraUploadsEnabled = cameraUploadsEnabled,
@@ -405,7 +477,15 @@ fun MenuDetailHost(
                 onSetVideoQuality = onSetChatVideoQuality,
                 onSetLinkPreviews = onSetChatLinkPreviews
             )
-            MenuDestination.PROFILE, MenuDestination.EDIT_PROFILE -> Unit
+            MenuDestination.PROFILE,
+            MenuDestination.EDIT_PROFILE,
+            MenuDestination.SHARED_ITEMS,
+            MenuDestination.ACHIEVEMENTS,
+            MenuDestination.CONTACTS,
+            MenuDestination.DEVICE_CENTRE,
+            MenuDestination.TRANSFERS,
+            MenuDestination.FAVOURITES,
+            MenuDestination.CHATS -> Unit
             MenuDestination.UPGRADE -> UpgradePlanDetailView(storageBreakdown)
             MenuDestination.NOTIFICATIONS -> NotificationsDetailView(transfers, uiState.sharedLinks)
         }
@@ -502,89 +582,6 @@ private fun StorageCategoryRow(label: String, bytes: Long, dotColor: Color) {
 }
 
 @Composable
-private fun TransfersDetailView(
-    transfers: List<TransferTask>,
-    onRetry: (String) -> Unit,
-    onCancel: (String) -> Unit
-) {
-    if (transfers.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No active or recent transfers", color = KadamTextSecondary)
-        }
-    } else {
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(transfers, key = { it.id }) { task ->
-                Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (task.type == TransferType.UPLOAD) Icons.Filled.Upload else Icons.Filled.Download,
-                                contentDescription = null,
-                                tint = KadamRed,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = task.fileName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = KadamTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val statusText = when (task.status) {
-                                    TransferStatus.QUEUED -> "Queued"
-                                    TransferStatus.IN_PROGRESS -> "${FormatUtils.formatBytes(task.transferredBytes)} / ${FormatUtils.formatBytes(task.totalBytes)}"
-                                    TransferStatus.COMPLETED -> "Completed · ${FormatUtils.formatBytes(task.totalBytes)}"
-                                    TransferStatus.FAILED -> task.errorMessage ?: "Transfer failed"
-                                    TransferStatus.CANCELLED -> "Cancelled"
-                                }
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (task.status == TransferStatus.FAILED) KadamRed else KadamTextSecondary
-                                )
-                            }
-                            when (task.status) {
-                                TransferStatus.IN_PROGRESS, TransferStatus.QUEUED -> {
-                                    IconButton(onClick = { onCancel(task.id) }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Cancel", tint = KadamTextSecondary)
-                                    }
-                                }
-                                TransferStatus.FAILED, TransferStatus.CANCELLED -> {
-                                    IconButton(onClick = { onRetry(task.id) }) {
-                                        Icon(Icons.Filled.Refresh, contentDescription = "Retry", tint = KadamWhiteAction)
-                                    }
-                                }
-                                TransferStatus.COMPLETED -> {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = "Done", tint = KadamStorageGreen)
-                                }
-                            }
-                        }
-                        if (task.status == TransferStatus.IN_PROGRESS || task.status == TransferStatus.QUEUED) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LinearProgressIndicator(
-                                progress = { task.progress },
-                                color = KadamStorageGreen,
-                                trackColor = KadamSurfaceElevated,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun RubbishBinDetailView(
     trashedFolders: List<CloudFolder>,
     trashedFiles: List<CloudFile>,
@@ -645,43 +642,6 @@ private fun RubbishBinDetailView(
 }
 
 @Composable
-private fun FavouritesDetailView(
-    favFolders: List<CloudFolder>,
-    favFiles: List<CloudFile>,
-    signedUrls: Map<String, String>,
-    onFolderClick: (CloudFolder) -> Unit,
-    onFolderMoreClick: (CloudFolder) -> Unit,
-    onFileClick: (CloudFile) -> Unit,
-    onFileMoreClick: (CloudFile) -> Unit
-) {
-    if (favFolders.isEmpty() && favFiles.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Starred folders and files will appear here", color = KadamTextSecondary)
-        }
-    } else {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(favFolders, key = { "ff_${it.id}" }) { folder ->
-                FolderListRow(
-                    folder = folder,
-                    subFolderCount = 0,
-                    fileCount = 0,
-                    onClick = { onFolderClick(folder) },
-                    onMoreClick = { onFolderMoreClick(folder) }
-                )
-            }
-            items(favFiles, key = { "ffl_${it.id}" }) { file ->
-                FileListRow(
-                    file = file,
-                    signedUrl = signedUrls[file.id],
-                    onClick = { onFileClick(file) },
-                    onMoreClick = { onFileMoreClick(file) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun OfflineFilesDetailView(
     offlineFiles: List<CloudFile>,
     signedUrls: Map<String, String>,
@@ -701,210 +661,6 @@ private fun OfflineFilesDetailView(
                     onClick = { onFileClick(file) },
                     onMoreClick = { onRemoveOffline(file) }
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SharedItemsDetailView(
-    links: List<SharedLink>,
-    onRevokeLink: (SharedLink) -> Unit,
-    onShowMessage: (String) -> Unit
-) {
-    val context = LocalContext.current
-    if (links.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Files you share via signed links will appear here", color = KadamTextSecondary)
-        }
-    } else {
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(links, key = { it.id }) { link ->
-                Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.Link, contentDescription = null, tint = KadamRed)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(link.itemName, style = MaterialTheme.typography.titleSmall, color = KadamTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Expires ${FormatUtils.formatShortDate(link.expiresAt)}", style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                        }
-                        IconButton(onClick = {
-                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cb.setPrimaryClip(ClipData.newPlainText("Kadam Cloud Link", link.signedUrl))
-                            onShowMessage("Signed link copied")
-                        }) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy link", tint = KadamTextPrimary)
-                        }
-                        IconButton(onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, link.itemName)
-                                putExtra(Intent.EXTRA_TEXT, link.signedUrl)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share ${link.itemName}"))
-                        }) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share", tint = KadamTextPrimary)
-                        }
-                        IconButton(onClick = { onRevokeLink(link) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Revoke link", tint = KadamTextSecondary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ContactsDetailView(
-    contacts: List<ContactItem>,
-    onAddContact: (String, String) -> Unit,
-    onDeleteContact: (ContactItem) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("Add trusted contact", style = MaterialTheme.typography.titleMedium, color = KadamTextPrimary)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Name") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = KadamRed,
-                            unfocusedBorderColor = KadamDivider,
-                            focusedTextColor = KadamTextPrimary,
-                            unfocusedTextColor = KadamTextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Email") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = KadamRed,
-                            unfocusedBorderColor = KadamDivider,
-                            focusedTextColor = KadamTextPrimary,
-                            unfocusedTextColor = KadamTextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            if (name.isNotBlank() && email.isNotBlank()) {
-                                onAddContact(name, email)
-                                name = ""
-                                email = ""
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = KadamWhiteAction, contentColor = KadamOnWhiteAction),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save contact", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-        items(contacts, key = { it.id }) { contact ->
-            Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    UserAvatarBadge(fullName = contact.contactName, size = 40.dp)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(contact.contactName, style = MaterialTheme.typography.titleSmall, color = KadamTextPrimary)
-                        Text(contact.contactEmail, style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                    }
-                    IconButton(onClick = { onDeleteContact(contact) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Remove contact", tint = KadamTextSecondary)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AchievementsDetailView(uiState: KadamCloudUiState) {
-    val items = listOf(
-        Triple("First Cloud Upload", "Upload your first file to Kadam Cloud", uiState.activeFiles.isNotEmpty()),
-        Triple("Drive Organizer", "Create at least 1 folder", uiState.activeFolders.isNotEmpty()),
-        Triple("Media Collector", "Upload 5 photos or videos", uiState.activeFiles.count { it.category == "image" || it.category == "video" } >= 5),
-        Triple("Private Sharer", "Generate a signed share link", uiState.sharedLinks.isNotEmpty()),
-        Triple("Sync Guardian", "Configure a device folder sync", uiState.syncConfigs.isNotEmpty())
-    )
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        items(items) { (title, desc, unlocked) ->
-            Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.EmojiEvents,
-                        contentDescription = null,
-                        tint = if (unlocked) KadamFolderGold else KadamTextSecondary,
-                        modifier = Modifier.size(30.dp)
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.titleSmall, color = KadamTextPrimary)
-                        Text(desc, style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                    }
-                    Text(
-                        text = if (unlocked) "Unlocked" else "Locked",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (unlocked) KadamStorageGreen else KadamTextSecondary
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DeviceCentreDetailView(offlineBytes: Long, syncCount: Int) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Surface(color = KadamSurfaceCard, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Devices, contentDescription = null, tint = KadamRed, modifier = Modifier.size(34.dp))
-                Spacer(modifier = Modifier.width(14.dp))
-                Column {
-                    Text("${Build.MANUFACTURER} ${Build.MODEL}", style = MaterialTheme.typography.titleMedium, color = KadamTextPrimary)
-                    Text("Android ${Build.VERSION.RELEASE} · Active session", style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                    Text("Offline cache: ${FormatUtils.formatBytes(offlineBytes)} · $syncCount sync rules", style = MaterialTheme.typography.bodySmall, color = KadamTextSecondary)
-                }
             }
         }
     }

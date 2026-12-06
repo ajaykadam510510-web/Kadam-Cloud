@@ -181,5 +181,39 @@ data class ChatSettings(
     val linkPreviewsEnabled: Boolean = true
 )
 
+@JsonClass(generateAdapter = true)
+data class ChatMessage(
+    val id: String,
+    val threadId: String,
+    val senderName: String,
+    val text: String,
+    val timestampLabel: String,
+    val isFromMe: Boolean = true
+)
 
+@JsonClass(generateAdapter = true)
+data class ChatThread(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val updatedAtLabel: String,
+    val isNoteToSelf: Boolean = false,
+    val contactEmail: String? = null,
+    val messages: List<ChatMessage> = emptyList()
+)
+
+data class AchievementRewards(
+    val invitationsSent: Int = 0,
+    val vpnTrialStarted: Boolean = false,
+    val passTrialStarted: Boolean = false
+) {
+    val unlockedBytes: Long
+        get() {
+            val gb = 1024L * 1024L * 1024L
+            var total = invitationsSent * 5L * gb
+            if (vpnTrialStarted) total += 5L * gb
+            if (passTrialStarted) total += 5L * gb
+            return total
+        }
+}
 

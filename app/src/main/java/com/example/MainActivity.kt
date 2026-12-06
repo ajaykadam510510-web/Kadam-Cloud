@@ -215,6 +215,8 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     val debrisCacheBytes by vm.debrisCacheBytes.collectAsStateWithLifecycle()
     val chatSettings by vm.chatSettings.collectAsStateWithLifecycle()
     val lastSessionLabel by vm.lastSessionLabel.collectAsStateWithLifecycle()
+    val achievementRewards by vm.achievementRewards.collectAsStateWithLifecycle()
+    val chatThreads by vm.chatThreads.collectAsStateWithLifecycle()
 
     var bottomTab by remember { mutableIntStateOf(0) } // 0: Home, 1: Drive, 2: Media, 3: Menu
     var driveSubTab by remember { mutableIntStateOf(0) } // 0: Cloud drive, 1: Syncs
@@ -356,16 +358,38 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     }
 
     if (activeMenuDestination != null) {
+        val showMenuSubBottomBar = activeMenuDestination in setOf(
+            MenuDestination.SHARED_ITEMS,
+            MenuDestination.ACHIEVEMENTS,
+            MenuDestination.CONTACTS,
+            MenuDestination.DEVICE_CENTRE,
+            MenuDestination.TRANSFERS,
+            MenuDestination.FAVOURITES,
+            MenuDestination.CHATS,
+            MenuDestination.OFFLINE_FILES,
+            MenuDestination.RUBBISH_BIN
+        )
         Scaffold(
             containerColor = KadamBackground,
             contentWindowInsets = WindowInsets.statusBars,
-            snackbarHost = { SnackbarHost(snackbarHostState) }
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (showMenuSubBottomBar) {
+                    KadamBottomNavigationBar(
+                        selectedTab = 3,
+                        onSelectTab = { tab ->
+                            menuBackStack = emptyList()
+                            bottomTab = tab
+                        }
+                    )
+                }
+            }
         ) { detailPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(detailPadding)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .then(if (!showMenuSubBottomBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
             ) {
                 MenuDetailHost(
                     destination = activeMenuDestination,
@@ -468,6 +492,19 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 menuBackStack = emptyList()
                 vm.signOut()
             },
+            achievementRewards = achievementRewards,
+            onRecordAchievementInvite = vm::recordAchievementInvite,
+            onStartVpnTrial = vm::startVpnTrialReward,
+            onStartPassTrial = vm::startPassTrialReward,
+            chatThreads = chatThreads,
+            onSendChatMessage = vm::sendChatMessage,
+            onStartContactChat = vm::startContactChat,
+            onClearChatThread = vm::clearChatThread,
+            onOpenDriveSyncs = {
+                menuBackStack = emptyList()
+                bottomTab = 1
+                driveSubTab = 1
+            },
             onShowMessage = vm::showMessage
         )
             }
@@ -498,104 +535,10 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 }
             },
             bottomBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(KadamBottomBarBg)
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                ) {
-                    HorizontalDivider(color = KadamDivider, thickness = 0.8.dp)
-                    NavigationBar(
-                        containerColor = KadamBottomBarBg,
-                        tonalElevation = 0.dp,
-                        windowInsets = WindowInsets(0, 0, 0, 0),
-                        modifier = Modifier.height(64.dp)
-                    ) {
-                        val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = KadamRed,
-                            selectedTextColor = KadamRed,
-                            unselectedIconColor = KadamTextSecondary,
-                            unselectedTextColor = KadamTextSecondary,
-                            indicatorColor = Color.Transparent
-                        )
-                        NavigationBarItem(
-                            selected = bottomTab == 0,
-                            onClick = { bottomTab = 0 },
-                            icon = {
-                                Icon(
-                                    imageVector = if (bottomTab == 0) Icons.Filled.Home else Icons.Outlined.Home,
-                                    contentDescription = stringResource(R.string.nav_home)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    stringResource(R.string.nav_home),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (bottomTab == 0) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
-                            colors = navColors,
-                            modifier = Modifier.testTag("nav_home")
-                        )
-                        NavigationBarItem(
-                            selected = bottomTab == 1,
-                            onClick = { bottomTab = 1 },
-                            icon = {
-                                Icon(
-                                    imageVector = if (bottomTab == 1) Icons.Filled.Folder else Icons.Outlined.Folder,
-                                    contentDescription = stringResource(R.string.nav_drive)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    stringResource(R.string.nav_drive),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (bottomTab == 1) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
-                            colors = navColors,
-                            modifier = Modifier.testTag("nav_drive")
-                        )
-                        NavigationBarItem(
-                            selected = bottomTab == 2,
-                            onClick = { bottomTab = 2 },
-                            icon = {
-                                Icon(
-                                    imageVector = if (bottomTab == 2) Icons.Filled.Image else Icons.Outlined.Image,
-                                    contentDescription = stringResource(R.string.nav_media)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    stringResource(R.string.nav_media),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (bottomTab == 2) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
-                            colors = navColors,
-                            modifier = Modifier.testTag("nav_media")
-                        )
-                        NavigationBarItem(
-                            selected = bottomTab == 3,
-                            onClick = { bottomTab = 3 },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Menu,
-                                    contentDescription = stringResource(R.string.nav_menu)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    stringResource(R.string.nav_menu),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (bottomTab == 3) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
-                            colors = navColors,
-                            modifier = Modifier.testTag("nav_menu")
-                        )
-                    }
-                }
+                KadamBottomNavigationBar(
+                    selectedTab = bottomTab,
+                    onSelectTab = { bottomTab = it }
+                )
             }
         ) { innerPadding ->
             Box(
@@ -859,5 +802,110 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun KadamBottomNavigationBar(
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(KadamBottomBarBg)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+    ) {
+        HorizontalDivider(color = KadamDivider, thickness = 0.8.dp)
+        NavigationBar(
+            containerColor = KadamBottomBarBg,
+            tonalElevation = 0.dp,
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            modifier = Modifier.height(64.dp)
+        ) {
+            val navColors = NavigationBarItemDefaults.colors(
+                selectedIconColor = KadamRed,
+                selectedTextColor = KadamRed,
+                unselectedIconColor = KadamTextSecondary,
+                unselectedTextColor = KadamTextSecondary,
+                indicatorColor = Color.Transparent
+            )
+            NavigationBarItem(
+                selected = selectedTab == 0,
+                onClick = { onSelectTab(0) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedTab == 0) Icons.Filled.Home else Icons.Outlined.Home,
+                        contentDescription = stringResource(R.string.nav_home)
+                    )
+                },
+                label = {
+                    Text(
+                        stringResource(R.string.nav_home),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (selectedTab == 0) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                },
+                colors = navColors,
+                modifier = Modifier.testTag("nav_home")
+            )
+            NavigationBarItem(
+                selected = selectedTab == 1,
+                onClick = { onSelectTab(1) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedTab == 1) Icons.Filled.Folder else Icons.Outlined.Folder,
+                        contentDescription = stringResource(R.string.nav_drive)
+                    )
+                },
+                label = {
+                    Text(
+                        stringResource(R.string.nav_drive),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (selectedTab == 1) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                },
+                colors = navColors,
+                modifier = Modifier.testTag("nav_drive")
+            )
+            NavigationBarItem(
+                selected = selectedTab == 2,
+                onClick = { onSelectTab(2) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedTab == 2) Icons.Filled.Image else Icons.Outlined.Image,
+                        contentDescription = stringResource(R.string.nav_media)
+                    )
+                },
+                label = {
+                    Text(
+                        stringResource(R.string.nav_media),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (selectedTab == 2) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                },
+                colors = navColors,
+                modifier = Modifier.testTag("nav_media")
+            )
+            NavigationBarItem(
+                selected = selectedTab == 3,
+                onClick = { onSelectTab(3) },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Menu,
+                        contentDescription = stringResource(R.string.nav_menu)
+                    )
+                },
+                label = {
+                    Text(
+                        stringResource(R.string.nav_menu),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (selectedTab == 3) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                },
+                colors = navColors,
+                modifier = Modifier.testTag("nav_menu")
+            )
+        }
     }
 }

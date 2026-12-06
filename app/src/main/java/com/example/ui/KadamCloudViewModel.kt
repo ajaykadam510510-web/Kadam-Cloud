@@ -4,10 +4,12 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.AchievementRewards
 import com.example.data.model.AlbumItem
 import com.example.data.model.AuthSession
 import com.example.data.model.CameraUploadSettings
 import com.example.data.model.ChatSettings
+import com.example.data.model.ChatThread
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
 import com.example.data.model.ContactItem
@@ -136,6 +138,12 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     val lastSessionLabel: StateFlow<String> = repository.lastSessionLabelFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Today")
+
+    val achievementRewards: StateFlow<AchievementRewards> = repository.achievementRewardsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AchievementRewards())
+
+    val chatThreads: StateFlow<List<ChatThread>> = repository.chatThreadsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _debrisCacheBytes = MutableStateFlow(repository.offlineFileManager.totalDebrisCacheBytes())
     val debrisCacheBytes: StateFlow<Long> = _debrisCacheBytes.asStateFlow()
@@ -1122,6 +1130,47 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                 },
                 onFailure = { showMessage(it.message ?: "Unable to update email address") }
             )
+        }
+    }
+
+    fun recordAchievementInvite() {
+        viewModelScope.launch {
+            repository.incrementAchievementInvite()
+            showMessage("Invitation shared (+5 GB reward tracked)")
+        }
+    }
+
+    fun startVpnTrialReward() {
+        viewModelScope.launch {
+            repository.startVpnTrialReward()
+            showMessage("Kadam VPN trial activated (+5 GB reward)")
+        }
+    }
+
+    fun startPassTrialReward() {
+        viewModelScope.launch {
+            repository.startPassTrialReward()
+            showMessage("Kadam Pass trial activated (+5 GB reward)")
+        }
+    }
+
+    fun sendChatMessage(threadId: String, title: String, contactEmail: String?, text: String) {
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            repository.sendChatMessage(threadId, title, contactEmail, text.trim())
+        }
+    }
+
+    fun startContactChat(contact: ContactItem) {
+        viewModelScope.launch {
+            repository.ensureChatThread("contact_${contact.id}", contact.contactName, contact.contactEmail)
+        }
+    }
+
+    fun clearChatThread(threadId: String) {
+        viewModelScope.launch {
+            repository.clearChatThread(threadId)
+            showMessage("Conversation history cleared")
         }
     }
 }
