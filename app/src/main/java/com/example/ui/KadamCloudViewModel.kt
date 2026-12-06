@@ -28,6 +28,9 @@ import com.example.data.model.UserProfile
 import com.example.data.model.ViewedLinkRecord
 import com.example.data.remote.SupabaseConfig
 import com.example.data.repository.KadamCloudRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -668,12 +671,66 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun collectDescendantFolderIds(
+        rootFolderIds: Collection<String>,
+        allFolders: List<CloudFolder>
+    ): Set<String> {
+        val result = linkedSetOf<String>()
+        val queue = ArrayDeque(rootFolderIds)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (result.add(current)) {
+                allFolders.filter { it.parentId == current }.forEach { child ->
+                    queue.addLast(child.id)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun folderDepth(folderId: String, folderById: Map<String, CloudFolder>): Int {
+        var depth = 0
+        var current = folderById[folderId]?.parentId
+        val visited = mutableSetOf(folderId)
+        while (current != null && visited.add(current)) {
+            depth++
+            current = folderById[current]?.parentId
+        }
+        return depth
+    }
+
     fun trashFolder(folder: CloudFolder) {
         viewModelScope.launch {
-            repository.trashFolder(folder.id).fold(
-                onSuccess = { updated ->
+            val allFolders = _uiState.value.folders
+            val descendantFolderIds = collectDescendantFolderIds(listOf(folder.id), allFolders)
+            val childFiles = _uiState.value.files.filter { !it.isTrashed && it.folderId in descendantFolderIds }
+            val childSubfolders = allFolders.filter {
+                !it.isTrashed && it.id != folder.id && it.id in descendantFolderIds
+            }
+
+            val rootResult = repository.trashFolder(folder.id)
+            rootResult.fold(
+                onSuccess = { updatedRoot ->
+                    val (updatedFiles, updatedSubfolders) = coroutineScope {
+                        val fileJobs = childFiles.map { file ->
+                            async { repository.trashFile(file.id).getOrNull() }
+                        }
+                        val subJobs = childSubfolders.map { sub ->
+                            async { repository.trashFolder(sub.id).getOrNull() }
+                        }
+                        fileJobs.awaitAll().filterNotNull().associateBy { it.id } to
+                            subJobs.awaitAll().filterNotNull().associateBy { it.id }
+                    }
                     _uiState.update { s ->
-                        s.copy(folders = s.folders.map { if (it.id == updated.id) updated else it })
+                        s.copy(
+                            folders = s.folders.map { item ->
+                                when (item.id) {
+                                    updatedRoot.id -> updatedRoot
+                                    else -> updatedSubfolders[item.id] ?: item
+                                }
+                            },
+                            files = s.files.map { f -> updatedFiles[f.id] ?: f }
+                        )
                     }
                     showMessage("Moved \"${folder.name}\" to Rubbish bin")
                 },
@@ -684,10 +741,35 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     fun restoreFolder(folder: CloudFolder) {
         viewModelScope.launch {
+            val allFolders = _uiState.value.folders
+            val descendantFolderIds = collectDescendantFolderIds(listOf(folder.id), allFolders)
+            val childFiles = _uiState.value.files.filter { it.isTrashed && it.folderId in descendantFolderIds }
+            val childSubfolders = allFolders.filter {
+                it.isTrashed && it.id != folder.id && it.id in descendantFolderIds
+            }
+
             repository.restoreFolder(folder.id).fold(
-                onSuccess = { updated ->
+                onSuccess = { updatedRoot ->
+                    val (updatedFiles, updatedSubfolders) = coroutineScope {
+                        val subJobs = childSubfolders.map { sub ->
+                            async { repository.restoreFolder(sub.id).getOrNull() }
+                        }
+                        val fileJobs = childFiles.map { file ->
+                            async { repository.restoreFile(file.id).getOrNull() }
+                        }
+                        fileJobs.awaitAll().filterNotNull().associateBy { it.id } to
+                            subJobs.awaitAll().filterNotNull().associateBy { it.id }
+                    }
                     _uiState.update { s ->
-                        s.copy(folders = s.folders.map { if (it.id == updated.id) updated else it })
+                        s.copy(
+                            folders = s.folders.map { item ->
+                                when (item.id) {
+                                    updatedRoot.id -> updatedRoot
+                                    else -> updatedSubfolders[item.id] ?: item
+                                }
+                            },
+                            files = s.files.map { f -> updatedFiles[f.id] ?: f }
+                        )
                     }
                     showMessage("Restored \"${folder.name}\"")
                 },
@@ -698,15 +780,63 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteFolderForever(folder: CloudFolder) {
         viewModelScope.launch {
-            repository.deleteFolderForever(folder.id).fold(
-                onSuccess = {
-                    _uiState.update { s ->
-                        s.copy(folders = s.folders.filterNot { it.id == folder.id })
-                    }
-                    showMessage("Deleted \"${folder.name}\"")
-                },
-                onFailure = { showMessage(it.message ?: "Delete failed") }
-            )
+            val allFolders = _uiState.value.folders
+            val folderById = allFolders.associateBy { it.id }
+            val descendantFolderIds = collectDescendantFolderIds(listOf(folder.id), allFolders)
+            val childFiles = _uiState.value.files.filter { it.folderId in descendantFolderIds }
+
+            val fileResults = coroutineScope {
+                childFiles.map { file ->
+                    async { file.id to repository.deleteFileForever(file) }
+                }.awaitAll()
+            }
+            val deletedFileIds = fileResults.filter { it.second.isSuccess }.map { it.first }.toSet()
+            val firstFileError = fileResults.firstOrNull { it.second.isFailure }?.second?.exceptionOrNull()
+
+            if (deletedFileIds.isNotEmpty()) {
+                _uiState.update { s ->
+                    s.copy(
+                        files = s.files.filterNot { it.id in deletedFileIds },
+                        albumItems = s.albumItems.filterNot { it.fileId in deletedFileIds },
+                        sharedLinks = s.sharedLinks.filterNot { it.fileId in deletedFileIds },
+                        signedUrls = s.signedUrls - deletedFileIds
+                    )
+                }
+            }
+
+            if (firstFileError != null) {
+                showMessage(firstFileError.message ?: "Failed to delete folder files from Supabase")
+                return@launch
+            }
+
+            val orderedFolderIds = descendantFolderIds.sortedByDescending { id ->
+                folderDepth(id, folderById)
+            }
+            val deletedFolderIds = linkedSetOf<String>()
+            var folderError: Throwable? = null
+            for (folderId in orderedFolderIds) {
+                val res = repository.deleteFolderForever(folderId)
+                if (res.isSuccess) {
+                    deletedFolderIds.add(folderId)
+                } else if (folderError == null) {
+                    folderError = res.exceptionOrNull()
+                }
+            }
+
+            if (deletedFolderIds.isNotEmpty()) {
+                _uiState.update { s ->
+                    s.copy(
+                        folders = s.folders.filterNot { it.id in deletedFolderIds },
+                        sharedLinks = s.sharedLinks.filterNot { it.folderId in deletedFolderIds }
+                    )
+                }
+            }
+
+            if (folderError == null) {
+                showMessage("Deleted \"${folder.name}\"")
+            } else {
+                showMessage(folderError.message ?: "Delete failed")
+            }
         }
     }
 
@@ -1025,7 +1155,10 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
             repository.trashFile(file.id).fold(
                 onSuccess = { updated ->
                     _uiState.update { s ->
-                        s.copy(files = s.files.map { if (it.id == updated.id) updated else it })
+                        s.copy(
+                            files = s.files.map { if (it.id == updated.id) updated else it },
+                            previewFile = if (s.previewFile?.id == updated.id) null else s.previewFile
+                        )
                     }
                     showMessage("Moved \"${file.name}\" to Rubbish bin")
                 },
@@ -1037,19 +1170,31 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
     fun trashFiles(files: List<CloudFile>) {
         if (files.isEmpty()) return
         viewModelScope.launch {
-            var trashedCount = 0
-            files.forEach { file ->
-                repository.trashFile(file.id).onSuccess { updated ->
-                    trashedCount++
-                    _uiState.update { s ->
-                        s.copy(files = s.files.map { if (it.id == updated.id) updated else it })
-                    }
+            val results = coroutineScope {
+                files.map { file ->
+                    async { file.id to repository.trashFile(file.id) }
+                }.awaitAll()
+            }
+            val updatedById = results.mapNotNull { (_, res) -> res.getOrNull() }.associateBy { it.id }
+            val firstError = results.firstOrNull { it.second.isFailure }?.second?.exceptionOrNull()
+            if (updatedById.isNotEmpty()) {
+                _uiState.update { s ->
+                    s.copy(
+                        files = s.files.map { updatedById[it.id] ?: it },
+                        previewFile = if (s.previewFile?.id in updatedById) null else s.previewFile
+                    )
                 }
             }
-            if (trashedCount > 0) {
-                showMessage("Moved $trashedCount item${if (trashedCount == 1) "" else "s"} to Rubbish bin")
-            } else {
-                showMessage("Unable to move selected items to Rubbish bin")
+            when {
+                updatedById.size == files.size -> {
+                    showMessage("Moved ${updatedById.size} item${if (updatedById.size == 1) "" else "s"} to Rubbish bin")
+                }
+                updatedById.isNotEmpty() -> {
+                    showMessage("Moved ${updatedById.size} of ${files.size} items (${firstError?.message ?: "some failed"})")
+                }
+                else -> {
+                    showMessage(firstError?.message ?: "Unable to move selected items to Rubbish bin")
+                }
             }
         }
     }
@@ -1073,7 +1218,13 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
             repository.deleteFileForever(file).fold(
                 onSuccess = {
                     _uiState.update { s ->
-                        s.copy(files = s.files.filterNot { it.id == file.id })
+                        s.copy(
+                            files = s.files.filterNot { it.id == file.id },
+                            albumItems = s.albumItems.filterNot { it.fileId == file.id },
+                            sharedLinks = s.sharedLinks.filterNot { it.fileId == file.id },
+                            signedUrls = s.signedUrls - file.id,
+                            previewFile = if (s.previewFile?.id == file.id) null else s.previewFile
+                        )
                     }
                     showMessage("Permanently deleted \"${file.name}\"")
                 },
@@ -1084,17 +1235,66 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     fun emptyRubbishBin() {
         viewModelScope.launch {
-            val trashedFiles = _uiState.value.trashedFiles
-            val trashedFolders = _uiState.value.trashedFolders
-            trashedFiles.forEach { repository.deleteFileForever(it) }
-            trashedFolders.forEach { repository.deleteFolderForever(it.id) }
-            _uiState.update { s ->
-                s.copy(
-                    files = s.files.filter { !it.isTrashed },
-                    folders = s.folders.filter { !it.isTrashed }
-                )
+            val state = _uiState.value
+            val trashedFolders = state.trashedFolders
+            val trashedFolderIds = collectDescendantFolderIds(trashedFolders.map { it.id }, state.folders)
+            val filesToDelete = state.files.filter {
+                it.isTrashed || it.folderId in trashedFolderIds
+            }.distinctBy { it.id }
+
+            if (filesToDelete.isEmpty() && trashedFolderIds.isEmpty()) return@launch
+
+            val fileResults = coroutineScope {
+                filesToDelete.map { file ->
+                    async { file.id to repository.deleteFileForever(file) }
+                }.awaitAll()
             }
-            showMessage("Rubbish bin emptied")
+            val deletedFileIds = fileResults.filter { it.second.isSuccess }.map { it.first }.toSet()
+            var firstError = fileResults.firstOrNull { it.second.isFailure }?.second?.exceptionOrNull()
+
+            if (deletedFileIds.isNotEmpty()) {
+                _uiState.update { s ->
+                    s.copy(
+                        files = s.files.filterNot { it.id in deletedFileIds },
+                        albumItems = s.albumItems.filterNot { it.fileId in deletedFileIds },
+                        sharedLinks = s.sharedLinks.filterNot { it.fileId in deletedFileIds },
+                        signedUrls = s.signedUrls - deletedFileIds
+                    )
+                }
+            }
+
+            // Only delete folders whose descendant subtree has no remaining undeleted files
+            val folderById = state.folders.associateBy { it.id }
+            val remainingFiles = _uiState.value.files
+            val safeFolderIds = trashedFolderIds.filter { folderId ->
+                val subtreeIds = collectDescendantFolderIds(listOf(folderId), state.folders)
+                remainingFiles.none { it.folderId in subtreeIds }
+            }.sortedByDescending { folderDepth(it, folderById) }
+
+            val deletedFolderIds = linkedSetOf<String>()
+            for (folderId in safeFolderIds) {
+                val res = repository.deleteFolderForever(folderId)
+                if (res.isSuccess) {
+                    deletedFolderIds.add(folderId)
+                } else if (firstError == null) {
+                    firstError = res.exceptionOrNull()
+                }
+            }
+
+            if (deletedFolderIds.isNotEmpty()) {
+                _uiState.update { s ->
+                    s.copy(
+                        folders = s.folders.filterNot { it.id in deletedFolderIds },
+                        sharedLinks = s.sharedLinks.filterNot { it.folderId in deletedFolderIds }
+                    )
+                }
+            }
+
+            if (firstError == null) {
+                showMessage("Rubbish bin emptied")
+            } else {
+                showMessage(firstError.message ?: "Unable to permanently delete some items")
+            }
         }
     }
 

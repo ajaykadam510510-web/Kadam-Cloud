@@ -1075,7 +1075,11 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
             onToggleFavourite = { vm.toggleFileFavourite(previewFile) },
             onDownloadOffline = { vm.downloadOffline(previewFile) },
             onShare = { vm.shareFile(previewFile) { generatedShareLink = it } },
-            onOpenExternal = { local, signed -> launchOpenExternal(previewFile, local, signed) }
+            onOpenExternal = { local, signed -> launchOpenExternal(previewFile, local, signed) },
+            onDelete = {
+                vm.closePreview()
+                vm.trashFile(previewFile)
+            }
         )
     }
 }

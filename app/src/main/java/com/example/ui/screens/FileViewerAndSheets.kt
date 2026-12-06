@@ -1103,7 +1103,8 @@ fun FullScreenFileViewerDialog(
     onToggleFavourite: () -> Unit,
     onDownloadOffline: () -> Unit,
     onShare: () -> Unit,
-    onOpenExternal: (File?, String?) -> Unit
+    onOpenExternal: (File?, String?) -> Unit,
+    onDelete: () -> Unit = {}
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -1253,6 +1254,12 @@ fun FullScreenFileViewerDialog(
                 }
                 IconButton(onClick = onShare) {
                     Icon(Icons.Filled.Share, contentDescription = "Share link", tint = Color.White)
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("viewer_delete_button")
+                ) {
+                    Icon(Icons.Outlined.Delete, contentDescription = "Move to Rubbish bin", tint = Color.White)
                 }
             }
         }

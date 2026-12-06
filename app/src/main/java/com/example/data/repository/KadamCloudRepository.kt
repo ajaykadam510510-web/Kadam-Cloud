@@ -321,20 +321,36 @@ class KadamCloudRepository(
         )
     }
 
-    suspend fun trashFolder(folderId: String): Result<CloudFolder> = withValidSession {
-        api.updateFolder(
-            it.accessToken,
+    suspend fun trashFolder(folderId: String): Result<CloudFolder> = withValidSession { session ->
+        val now = FormatUtils.currentIsoUtc()
+        val primary = api.updateFolder(
+            session.accessToken,
             folderId,
-            mapOf("is_trashed" to true, "trashed_at" to FormatUtils.currentIsoUtc())
+            mapOf("is_trashed" to true, "trashed_at" to now, "updated_at" to now)
         )
+        if (primary.isSuccess) return@withValidSession primary
+        val err = primary.exceptionOrNull()
+        if (err is SupabaseException && err.code == 400) {
+            api.updateFolder(session.accessToken, folderId, mapOf("is_trashed" to true))
+        } else {
+            primary
+        }
     }
 
-    suspend fun restoreFolder(folderId: String): Result<CloudFolder> = withValidSession {
-        api.updateFolder(
-            it.accessToken,
+    suspend fun restoreFolder(folderId: String): Result<CloudFolder> = withValidSession { session ->
+        val now = FormatUtils.currentIsoUtc()
+        val primary = api.updateFolder(
+            session.accessToken,
             folderId,
-            mapOf("is_trashed" to false, "trashed_at" to null)
+            mapOf("is_trashed" to false, "trashed_at" to null, "updated_at" to now)
         )
+        if (primary.isSuccess) return@withValidSession primary
+        val err = primary.exceptionOrNull()
+        if (err is SupabaseException && err.code == 400) {
+            api.updateFolder(session.accessToken, folderId, mapOf("is_trashed" to false))
+        } else {
+            primary
+        }
     }
 
     suspend fun deleteFolderForever(folderId: String): Result<Unit> = withValidSession {
@@ -415,26 +431,52 @@ class KadamCloudRepository(
         )
     }
 
-    suspend fun trashFile(fileId: String): Result<CloudFile> = withValidSession {
-        api.updateFile(
-            it.accessToken,
+    suspend fun trashFile(fileId: String): Result<CloudFile> = withValidSession { session ->
+        val now = FormatUtils.currentIsoUtc()
+        val primary = api.updateFile(
+            session.accessToken,
             fileId,
-            mapOf("is_trashed" to true, "trashed_at" to FormatUtils.currentIsoUtc())
+            mapOf("is_trashed" to true, "trashed_at" to now, "updated_at" to now)
         )
+        if (primary.isSuccess) return@withValidSession primary
+        val err = primary.exceptionOrNull()
+        if (err is SupabaseException && err.code == 400) {
+            api.updateFile(session.accessToken, fileId, mapOf("is_trashed" to true))
+        } else {
+            primary
+        }
     }
 
-    suspend fun restoreFile(fileId: String): Result<CloudFile> = withValidSession {
-        api.updateFile(
-            it.accessToken,
+    suspend fun restoreFile(fileId: String): Result<CloudFile> = withValidSession { session ->
+        val now = FormatUtils.currentIsoUtc()
+        val primary = api.updateFile(
+            session.accessToken,
             fileId,
-            mapOf("is_trashed" to false, "trashed_at" to null)
+            mapOf("is_trashed" to false, "trashed_at" to null, "updated_at" to now)
         )
+        if (primary.isSuccess) return@withValidSession primary
+        val err = primary.exceptionOrNull()
+        if (err is SupabaseException && err.code == 400) {
+            api.updateFile(session.accessToken, fileId, mapOf("is_trashed" to false))
+        } else {
+            primary
+        }
     }
 
     suspend fun deleteFileForever(file: CloudFile): Result<Unit> = withValidSession { session ->
-        api.deleteStorageObject(session.accessToken, file.storagePath)
-        offlineFileManager.removeOfflineFile(file.id, file.name)
-        api.deleteFileMetadataForever(session.accessToken, file.id)
+        val storageRes = api.deleteStorageObject(session.accessToken, file.storagePath)
+        if (storageRes.isFailure) {
+            return@withValidSession Result.failure(
+                storageRes.exceptionOrNull() ?: Exception("Failed to delete file from Supabase Storage")
+            )
+        }
+        val metaRes = api.deleteFileMetadataForever(session.accessToken, file.id)
+        if (metaRes.isSuccess) {
+            signedUrlCache.remove(file.id)
+            offlineFileManager.removeOfflineFile(file.id, file.name)
+            runCatching { offlineFileManager.getTempPreviewFile(file.id, file.name).delete() }
+        }
+        metaRes
     }
 
     suspend fun setFileOfflineFlag(file: CloudFile, isOffline: Boolean): Result<CloudFile> = withValidSession {

@@ -25,6 +25,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -493,13 +494,17 @@ class SupabaseApiClient(
                 accessToken,
                 "folders?id=eq.${enc(folderId)}",
                 json.toString()
-            ).first()
+            ).firstOrNull()
+                ?: throw SupabaseException(403, "Folder not found or update denied by permissions")
         }
     }
 
     suspend fun deleteFolderForever(accessToken: String, folderId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
+                runCatching {
+                    executeDelete(accessToken, "shared_links?folder_id=eq.${enc(folderId)}")
+                }
                 executeDelete(accessToken, "folders?id=eq.${enc(folderId)}")
             }
         }
@@ -552,13 +557,20 @@ class SupabaseApiClient(
                 accessToken,
                 "files?id=eq.${enc(fileId)}",
                 json.toString()
-            ).first()
+            ).firstOrNull()
+                ?: throw SupabaseException(403, "File not found or update denied by permissions")
         }
     }
 
     suspend fun deleteFileMetadataForever(accessToken: String, fileId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
+                runCatching {
+                    executeDelete(accessToken, "album_items?file_id=eq.${enc(fileId)}")
+                }
+                runCatching {
+                    executeDelete(accessToken, "shared_links?file_id=eq.${enc(fileId)}")
+                }
                 executeDelete(accessToken, "files?id=eq.${enc(fileId)}")
             }
         }
@@ -883,15 +895,60 @@ class SupabaseApiClient(
         withContext(Dispatchers.IO) {
             runCatching {
                 requireConfigured()
-                val encodedPath = encodeStoragePath(storagePath)
-                val url = "$baseUrl/storage/v1/object/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
-                val req = Request.Builder()
-                    .url(url)
+                val cleanPath = StoragePathUtils.extractBucketObjectPath(
+                    rawValue = storagePath,
+                    supabaseUrl = baseUrl,
+                    bucket = SupabaseConfig.STORAGE_BUCKET
+                ) ?: storagePath.trim().trimStart('/').removePrefix("${SupabaseConfig.STORAGE_BUCKET}/")
+
+                if (cleanPath.isBlank()) return@runCatching
+
+                // Primary Supabase Storage removal endpoint: DELETE /storage/v1/object/{bucket} with {"prefixes":[...]}
+                val batchUrl = "$baseUrl/storage/v1/object/${SupabaseConfig.STORAGE_BUCKET}"
+                val batchBody = JSONObject().apply {
+                    put("prefixes", JSONArray(listOf(cleanPath)))
+                }.toString()
+                val batchReq = Request.Builder()
+                    .url(batchUrl)
+                    .addHeader("apikey", anonKey)
+                    .addHeader("Authorization", "Bearer $accessToken")
+                    .addHeader("Content-Type", "application/json")
+                    .delete(batchBody.toRequestBody(jsonMediaType))
+                    .build()
+
+                var confirmedDeleted = false
+                client.newCall(batchReq).execute().use { res ->
+                    val bodyStr = res.body?.string()
+                    when {
+                        res.isSuccessful -> {
+                            val deletedCount = runCatching {
+                                JSONArray(bodyStr ?: "[]").length()
+                            }.getOrDefault(0)
+                            if (deletedCount > 0) {
+                                confirmedDeleted = true
+                            }
+                        }
+                        res.code == 404 || res.code == 405 -> {
+                            // Fallback to single-object DELETE endpoint below
+                        }
+                        else -> {
+                            throw SupabaseException(res.code, parseErrorMessage(bodyStr, res.code))
+                        }
+                    }
+                }
+
+                if (confirmedDeleted) return@runCatching
+
+                // Single-object endpoint gives explicit 403/400 errors if RLS blocks delete, or 404/not_found if absent
+                val encodedPath = encodeStoragePath(cleanPath)
+                val singleUrl = "$baseUrl/storage/v1/object/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
+                val singleReq = Request.Builder()
+                    .url(singleUrl)
                     .addHeader("apikey", anonKey)
                     .addHeader("Authorization", "Bearer $accessToken")
                     .delete()
                     .build()
-                client.newCall(req).execute().use { res ->
+                client.newCall(singleReq).execute().use { res ->
                     val bodyStr = res.body?.string()
                     if (!res.isSuccessful && !isStorageNotFoundResponse(res.code, bodyStr)) {
                         throw SupabaseException(res.code, parseErrorMessage(bodyStr, res.code))

@@ -357,8 +357,12 @@ fun MediaScreen(
                             color = KadamTextPrimary
                         )
                     }
-                    val visibleFiles = when (selectedTab) {
-                        2 -> filteredVideos
+                    val visibleFiles = when {
+                        selectedTab == 1 && selectedAlbum != null -> {
+                            val itemIds = uiState.albumItems.filter { it.albumId == selectedAlbum!!.id }.map { it.fileId }.toSet()
+                            mediaFiles.filter { it.id in itemIds }
+                        }
+                        selectedTab == 2 -> filteredVideos
                         else -> mediaFiles
                     }
                     IconButton(
@@ -626,7 +630,7 @@ fun MediaScreen(
                         ) {
                             grouped.forEach { (header, groupItems) ->
                                 val allGroupSelected = groupItems.isNotEmpty() && groupItems.all { it.id in selectedFileIds }
-                                item(span = { GridItemSpan(gridSize.columns) }) {
+                                item(key = "hdr_$header", span = { GridItemSpan(gridSize.columns) }) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
