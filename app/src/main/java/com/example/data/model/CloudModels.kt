@@ -24,6 +24,14 @@ data class UserProfile(
     @Json(name = "created_at") val createdAt: String = ""
 )
 
+data class AvatarUpdateResult(
+    val profile: UserProfile,
+    val signedUrl: String,
+    val previousAvatarPath: String? = null,
+    val previousAvatarDeleted: Boolean = false,
+    val cleanupWarning: String? = null
+)
+
 @JsonClass(generateAdapter = true)
 data class CloudFolder(
     val id: String,

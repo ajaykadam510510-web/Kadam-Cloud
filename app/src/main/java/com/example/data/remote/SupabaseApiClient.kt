@@ -57,19 +57,27 @@ data class SignedUrlResponse(
 
 class SupabaseException(val code: Int, override val message: String) : Exception(message)
 
-class SupabaseApiClient {
+class SupabaseApiClient(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .build(),
+    private val baseUrlProvider: () -> String = { SupabaseConfig.url },
+    private val anonKeyProvider: () -> String = { SupabaseConfig.anonKey }
+) {
 
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
         .build()
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .build()
-
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private val baseUrl: String
+        get() = baseUrlProvider().trim().trimEnd('/')
+
+    private val anonKey: String
+        get() = anonKeyProvider().trim()
 
     private inline fun <reified T> listAdapter(): JsonAdapter<List<T>> {
         val type = Types.newParameterizedType(List::class.java, T::class.java)
@@ -77,7 +85,12 @@ class SupabaseApiClient {
     }
 
     private fun requireConfigured() {
-        if (!SupabaseConfig.isConfigured) {
+        val hasHttpScheme = baseUrl.startsWith("https://") || baseUrl.startsWith("http://")
+        if (!hasHttpScheme ||
+            baseUrl.contains("your-project-id", ignoreCase = true) ||
+            anonKey.isEmpty() ||
+            anonKey.contains("your-supabase-anon-key", ignoreCase = true)
+        ) {
             throw SupabaseException(
                 400,
                 "Supabase is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
@@ -85,17 +98,34 @@ class SupabaseApiClient {
         }
     }
 
+    private val jsonMapAdapter: JsonAdapter<Map<String, Any?>> =
+        moshi.adapter(Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java))
+
     private fun parseErrorMessage(body: String?, fallbackCode: Int): String {
         if (body.isNullOrBlank()) return "Request failed ($fallbackCode)"
         return try {
-            val json = JSONObject(body)
-            json.optString("error_description")
-                .ifBlank { json.optString("msg") }
-                .ifBlank { json.optString("message") }
-                .ifBlank { json.optString("error") }
-                .ifBlank { "Request failed ($fallbackCode)" }
+            val map = jsonMapAdapter.fromJson(body) ?: return body.take(200)
+            listOf("error_description", "msg", "message", "error")
+                .firstNotNullOfOrNull { key -> (map[key] as? String)?.takeIf { it.isNotBlank() } }
+                ?: "Request failed ($fallbackCode)"
         } catch (_: Exception) {
             body.take(200)
+        }
+    }
+
+    private fun isStorageNotFoundResponse(httpCode: Int, body: String?): Boolean {
+        if (httpCode == 404) return true
+        if (httpCode != 400 || body.isNullOrBlank()) return false
+        return try {
+            val map = jsonMapAdapter.fromJson(body) ?: return false
+            val statusCode = map["statusCode"]?.toString()
+            val error = map["error"] as? String
+            val code = map["code"] as? String
+            statusCode == "404" ||
+                error.equals("not_found", ignoreCase = true) ||
+                code.equals("NoSuchKey", ignoreCase = true)
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -114,8 +144,8 @@ class SupabaseApiClient {
                 }.toString()
 
                 val req = Request.Builder()
-                    .url("${SupabaseConfig.url}/auth/v1/signup")
-                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .url("$baseUrl/auth/v1/signup")
+                    .addHeader("apikey", anonKey)
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toRequestBody(jsonMediaType))
                     .build()
@@ -145,8 +175,8 @@ class SupabaseApiClient {
                 }.toString()
 
                 val req = Request.Builder()
-                    .url("${SupabaseConfig.url}/auth/v1/token?grant_type=password")
-                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .url("$baseUrl/auth/v1/token?grant_type=password")
+                    .addHeader("apikey", anonKey)
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toRequestBody(jsonMediaType))
                     .build()
@@ -172,8 +202,8 @@ class SupabaseApiClient {
                 }.toString()
 
                 val req = Request.Builder()
-                    .url("${SupabaseConfig.url}/auth/v1/token?grant_type=refresh_token")
-                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .url("$baseUrl/auth/v1/token?grant_type=refresh_token")
+                    .addHeader("apikey", anonKey)
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toRequestBody(jsonMediaType))
                     .build()
@@ -192,10 +222,10 @@ class SupabaseApiClient {
 
     suspend fun signOut(accessToken: String) = withContext(Dispatchers.IO) {
         runCatching {
-            if (!SupabaseConfig.isConfigured) return@runCatching
+            if (baseUrl.isBlank() || anonKey.isBlank()) return@runCatching
             val req = Request.Builder()
-                .url("${SupabaseConfig.url}/auth/v1/logout")
-                .addHeader("apikey", SupabaseConfig.anonKey)
+                .url("$baseUrl/auth/v1/logout")
+                .addHeader("apikey", anonKey)
                 .addHeader("Authorization", "Bearer $accessToken")
                 .post("{}".toRequestBody(jsonMediaType))
                 .build()
@@ -209,8 +239,8 @@ class SupabaseApiClient {
                 requireConfigured()
                 val payload = JSONObject().apply { put("password", newPassword) }.toString()
                 val req = Request.Builder()
-                    .url("${SupabaseConfig.url}/auth/v1/user")
-                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .url("$baseUrl/auth/v1/user")
+                    .addHeader("apikey", anonKey)
                     .addHeader("Authorization", "Bearer $accessToken")
                     .addHeader("Content-Type", "application/json")
                     .put(payload.toRequestBody(jsonMediaType))
@@ -231,8 +261,8 @@ class SupabaseApiClient {
                 val trimmed = newEmail.trim()
                 val payload = JSONObject().apply { put("email", trimmed) }.toString()
                 val req = Request.Builder()
-                    .url("${SupabaseConfig.url}/auth/v1/user")
-                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .url("$baseUrl/auth/v1/user")
+                    .addHeader("apikey", anonKey)
                     .addHeader("Authorization", "Bearer $accessToken")
                     .addHeader("Content-Type", "application/json")
                     .put(payload.toRequestBody(jsonMediaType))
@@ -253,8 +283,8 @@ class SupabaseApiClient {
                 requireConfigured()
                 val payload = JSONObject().apply { put("email", email.trim()) }.toString()
                 val req = Request.Builder()
-                    .url("${SupabaseConfig.url}/auth/v1/recover")
-                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .url("$baseUrl/auth/v1/recover")
+                    .addHeader("apikey", anonKey)
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toRequestBody(jsonMediaType))
                     .build()
@@ -292,8 +322,8 @@ class SupabaseApiClient {
     private fun baseRestRequest(accessToken: String, pathAndQuery: String): Request.Builder {
         requireConfigured()
         return Request.Builder()
-            .url("${SupabaseConfig.url}/rest/v1/$pathAndQuery")
-            .addHeader("apikey", SupabaseConfig.anonKey)
+            .url("$baseUrl/rest/v1/$pathAndQuery")
+            .addHeader("apikey", anonKey)
             .addHeader("Authorization", "Bearer $accessToken")
             .addHeader("Content-Type", "application/json")
     }
@@ -362,6 +392,16 @@ class SupabaseApiClient {
     // Profiles
     // ========================================================================
 
+    suspend fun fetchProfile(accessToken: String, userId: String): Result<UserProfile?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                executeListGet<UserProfile>(
+                    accessToken,
+                    "profiles?id=eq.${enc(userId)}&select=*"
+                ).firstOrNull()
+            }
+        }
+
     suspend fun getOrCreateProfile(session: AuthSession): Result<UserProfile> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -397,12 +437,17 @@ class SupabaseApiClient {
     suspend fun updateProfileAvatar(accessToken: String, userId: String, avatarPath: String): Result<UserProfile> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val payload = JSONObject().apply { put("avatar_url", avatarPath) }.toString()
-                executePatchReturningList<UserProfile>(
+                val payload = jsonMapAdapter.toJson(mapOf("avatar_url" to avatarPath))
+                val updated = executePatchReturningList<UserProfile>(
                     accessToken,
                     "profiles?id=eq.${enc(userId)}",
                     payload
-                ).first()
+                ).firstOrNull()
+                    ?: throw SupabaseException(404, "Profile row not found or avatar update not permitted")
+                if (updated.id != userId || updated.avatarUrl != avatarPath) {
+                    throw SupabaseException(500, "Profile avatar update verification failed")
+                }
+                updated
             }
         }
 
@@ -689,12 +734,13 @@ class SupabaseApiClient {
         mimeType: String,
         totalBytes: Long,
         openStream: () -> InputStream?,
-        onProgress: (Long) -> Unit
+        onProgress: (Long) -> Unit,
+        upsert: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             requireConfigured()
             val encodedPath = encodeStoragePath(storagePath)
-            val url = "${SupabaseConfig.url}/storage/v1/object/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
+            val url = "$baseUrl/storage/v1/object/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
 
             val requestBody = object : RequestBody() {
                 override fun contentType(): MediaType? = mimeType.toMediaTypeOrNull()
@@ -717,9 +763,9 @@ class SupabaseApiClient {
 
             val req = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.anonKey)
+                .addHeader("apikey", anonKey)
                 .addHeader("Authorization", "Bearer $accessToken")
-                .addHeader("x-upsert", "true")
+                .addHeader("x-upsert", if (upsert) "true" else "false")
                 .post(requestBody)
                 .build()
 
@@ -740,12 +786,12 @@ class SupabaseApiClient {
         runCatching {
             requireConfigured()
             val encodedPath = encodeStoragePath(storagePath)
-            val url = "${SupabaseConfig.url}/storage/v1/object/sign/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
-            val payload = JSONObject().apply { put("expiresIn", expiresInSeconds) }.toString()
+            val url = "$baseUrl/storage/v1/object/sign/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
+            val payload = jsonMapAdapter.toJson(mapOf("expiresIn" to expiresInSeconds))
 
             val req = Request.Builder()
                 .url(url)
-                .addHeader("apikey", SupabaseConfig.anonKey)
+                .addHeader("apikey", anonKey)
                 .addHeader("Authorization", "Bearer $accessToken")
                 .addHeader("Content-Type", "application/json")
                 .post(payload.toRequestBody(jsonMediaType))
@@ -761,9 +807,9 @@ class SupabaseApiClient {
                     ?: throw SupabaseException(500, "Missing signed URL in response")
                 when {
                     rawSigned.startsWith("http") -> rawSigned
-                    rawSigned.startsWith("/storage/v1") -> "${SupabaseConfig.url}$rawSigned"
-                    rawSigned.startsWith("/") -> "${SupabaseConfig.url}/storage/v1$rawSigned"
-                    else -> "${SupabaseConfig.url}/storage/v1/$rawSigned"
+                    rawSigned.startsWith("/storage/v1") -> "$baseUrl$rawSigned"
+                    rawSigned.startsWith("/") -> "$baseUrl/storage/v1$rawSigned"
+                    else -> "$baseUrl/storage/v1/$rawSigned"
                 }
             }
         }
@@ -807,22 +853,60 @@ class SupabaseApiClient {
             runCatching {
                 requireConfigured()
                 val encodedPath = encodeStoragePath(storagePath)
-                val url = "${SupabaseConfig.url}/storage/v1/object/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
+                val url = "$baseUrl/storage/v1/object/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
                 val req = Request.Builder()
                     .url(url)
-                    .addHeader("apikey", SupabaseConfig.anonKey)
+                    .addHeader("apikey", anonKey)
                     .addHeader("Authorization", "Bearer $accessToken")
                     .delete()
                     .build()
                 client.newCall(req).execute().use { res ->
                     val bodyStr = res.body?.string()
-                    // Ignore 404 if storage object was already removed
-                    if (!res.isSuccessful && res.code != 404) {
+                    if (!res.isSuccessful && !isStorageNotFoundResponse(res.code, bodyStr)) {
                         throw SupabaseException(res.code, parseErrorMessage(bodyStr, res.code))
                     }
                 }
             }
         }
+
+    /**
+     * Deletes a storage object ONLY after verifying it belongs to [authenticatedUserId]'s folder
+     * inside [SupabaseConfig.STORAGE_BUCKET]. Returns `true` if deleted, `false` if already missing.
+     */
+    suspend fun deleteOwnedStorageObject(
+        accessToken: String,
+        authenticatedUserId: String,
+        storagePathOrUrl: String
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            requireConfigured()
+            val ownedPath = StoragePathUtils.extractOwnedStoragePath(
+                rawValue = storagePathOrUrl,
+                authenticatedUserId = authenticatedUserId,
+                supabaseUrl = baseUrl,
+                bucket = SupabaseConfig.STORAGE_BUCKET
+            ) ?: throw SupabaseException(
+                403,
+                "Refusing to delete object outside authenticated user's folder"
+            )
+            val encodedPath = encodeStoragePath(ownedPath)
+            val url = "$baseUrl/storage/v1/object/${SupabaseConfig.STORAGE_BUCKET}/$encodedPath"
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $accessToken")
+                .delete()
+                .build()
+            client.newCall(req).execute().use { res ->
+                val bodyStr = res.body?.string()
+                when {
+                    res.isSuccessful -> true
+                    isStorageNotFoundResponse(res.code, bodyStr) -> false
+                    else -> throw SupabaseException(res.code, parseErrorMessage(bodyStr, res.code))
+                }
+            }
+        }
+    }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 

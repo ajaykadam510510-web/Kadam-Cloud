@@ -42,6 +42,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -507,6 +508,7 @@ fun EditAccountScreen(
     email: String,
     avatarSignedUrl: String?,
     recoveryKey: String,
+    isUpdatingAvatar: Boolean = false,
     onBack: () -> Unit,
     onUpdateName: (String) -> Unit,
     onChangeProfileImage: () -> Unit,
@@ -641,8 +643,10 @@ fun EditAccountScreen(
                 )
                 HorizontalDivider(color = KadamDivider)
                 EditAccountActionRow(
-                    title = "Change profile image",
+                    title = if (isUpdatingAvatar) "Updating profile image..." else "Change profile image",
                     onClick = onChangeProfileImage,
+                    enabled = !isUpdatingAvatar,
+                    isBusy = isUpdatingAvatar,
                     testTag = "edit_change_image"
                 )
                 HorizontalDivider(color = KadamDivider)
@@ -878,21 +882,31 @@ private fun AccountIconRow(
 private fun EditAccountActionRow(
     title: String,
     onClick: () -> Unit,
+    enabled: Boolean = true,
+    isBusy: Boolean = false,
     testTag: String
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 20.dp)
             .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = title,
             fontSize = 16.sp,
-            color = KadamTextPrimary
+            color = if (enabled) KadamTextPrimary else KadamTextSecondary
         )
+        if (isBusy) {
+            CircularProgressIndicator(
+                color = KadamRed,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 

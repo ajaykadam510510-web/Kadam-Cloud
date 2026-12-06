@@ -70,6 +70,7 @@ data class KadamCloudUiState(
     val previewSignedUrl: String? = null,
     val previewLocalFile: File? = null,
     val avatarSignedUrl: String? = null,
+    val isUpdatingAvatar: Boolean = false,
     val recoveryKey: String = ""
 ) {
     val activeFolders: List<CloudFolder>
@@ -97,6 +98,8 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _uiState = MutableStateFlow(KadamCloudUiState())
     val uiState: StateFlow<KadamCloudUiState> = _uiState.asStateFlow()
+
+    private var inFlightAvatarUri: String? = null
 
     val transfers: StateFlow<List<TransferTask>> = repository.transfers
 
@@ -1129,20 +1132,39 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun uploadProfileAvatar(uri: Uri) {
+        val uriKey = uri.toString()
+        if (_uiState.value.isUpdatingAvatar && inFlightAvatarUri == uriKey) {
+            return
+        }
+        inFlightAvatarUri = uriKey
         viewModelScope.launch {
-            showMessage("Uploading profile image...")
-            repository.uploadProfileAvatar(uri).fold(
-                onSuccess = { (updated, signedUrl) ->
-                    _uiState.update {
-                        it.copy(
-                            profile = updated,
-                            avatarSignedUrl = signedUrl.ifBlank { it.avatarSignedUrl }
-                        )
+            _uiState.update { it.copy(isUpdatingAvatar = true) }
+            showMessage("Updating profile image...")
+            try {
+                repository.uploadProfileAvatar(uri).fold(
+                    onSuccess = { res ->
+                        _uiState.update {
+                            it.copy(
+                                profile = res.profile,
+                                avatarSignedUrl = res.signedUrl.ifBlank { it.avatarSignedUrl }
+                            )
+                        }
+                        if (!res.cleanupWarning.isNullOrBlank()) {
+                            showMessage(res.cleanupWarning)
+                        } else {
+                            showMessage("Profile image updated")
+                        }
+                    },
+                    onFailure = { err ->
+                        showMessage(err.message ?: "Failed to update profile image")
                     }
-                    showMessage("Profile image updated")
-                },
-                onFailure = { showMessage(it.message ?: "Failed to update profile image") }
-            )
+                )
+            } finally {
+                if (inFlightAvatarUri == uriKey) {
+                    inFlightAvatarUri = null
+                }
+                _uiState.update { it.copy(isUpdatingAvatar = false) }
+            }
         }
     }
 
