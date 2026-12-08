@@ -14,11 +14,11 @@ import java.util.UUID
 /**
  * Coordinates atomic-like profile avatar replacement on Supabase:
  * 1. Serializes concurrent avatar updates via [Mutex] to prevent race conditions.
- * 2. Reads existing `profiles.avatar_url` before uploading.
- * 3. Uploads new image under a unique filename in `<auth.uid>/avatar_<ts>_<uuid>.<ext>`.
- * 4. Updates `profiles.avatar_url` and verifies the DB response matches the new path.
+ * 2. Reads existing `profiles.avatar_path` before uploading.
+ * 3. Uploads new image under a unique filename in `<auth.uid>/avatars/<ts>-<uuid>.<ext>`.
+ * 4. Updates `profiles.avatar_path` and verifies the DB response matches the new path.
  * 5. Rolls back newly uploaded object if DB update/verification fails (preserving the old avatar).
- * 6. Only after upload + DB update succeed, deletes the previous user-owned object.
+ * 6. Only after upload + DB update succeed, deletes the previous user-owned object inside `avatars/`.
  */
 internal class AvatarReplacementCoordinator(
     private val fetchProfile: suspend (accessToken: String, userId: String) -> Result<UserProfile?>,
@@ -66,17 +66,17 @@ internal class AvatarReplacementCoordinator(
             }
 
             val baseSupabaseUrl = supabaseUrlProvider().trim().trimEnd('/')
-            val previousOwnedPath = StoragePathUtils.extractOwnedStoragePath(
-                rawValue = existingProfile.avatarUrl,
+            val previousOwnedAvatarPath = StoragePathUtils.extractOwnedAvatarFolderPath(
+                rawValue = existingProfile.avatarPath,
                 authenticatedUserId = session.userId,
                 supabaseUrl = baseSupabaseUrl,
                 bucket = bucket
             )
 
             val ext = sanitizeImageExtension(fileName, mimeType)
-            var newStoragePath = "${session.userId}/avatar_${nowMillis()}_${randomId()}.$ext"
-            if (newStoragePath == previousOwnedPath) {
-                newStoragePath = "${session.userId}/avatar_${nowMillis()}_${randomId()}_2.$ext"
+            var newStoragePath = "${session.userId}/avatars/${nowMillis()}-${randomId()}.$ext"
+            if (newStoragePath == previousOwnedAvatarPath) {
+                newStoragePath = "${session.userId}/avatars/${nowMillis()}-${randomId()}-2.$ext"
             }
             val resolvedMime = if (mimeType.startsWith("image/", ignoreCase = true)) mimeType else "image/jpeg"
 
@@ -93,7 +93,7 @@ internal class AvatarReplacementCoordinator(
 
             val patchRes = updateProfileAvatar(session.accessToken, session.userId, newStoragePath)
             if (patchRes.isFailure) {
-                if (newStoragePath != previousOwnedPath) {
+                if (newStoragePath != previousOwnedAvatarPath) {
                     runCatching {
                         deleteOwnedStorageObject(session.accessToken, session.userId, newStoragePath)
                     }
@@ -106,11 +106,11 @@ internal class AvatarReplacementCoordinator(
 
             var previousDeleted = false
             var cleanupWarning: String? = null
-            if (previousOwnedPath != null && previousOwnedPath != newStoragePath) {
+            if (previousOwnedAvatarPath != null && previousOwnedAvatarPath != newStoragePath) {
                 val deleteRes = deleteOwnedStorageObject(
                     session.accessToken,
                     session.userId,
-                    previousOwnedPath
+                    previousOwnedAvatarPath
                 )
                 deleteRes.fold(
                     onSuccess = {
@@ -128,7 +128,7 @@ internal class AvatarReplacementCoordinator(
                 AvatarUpdateResult(
                     profile = updatedProfile,
                     signedUrl = signedUrl,
-                    previousAvatarPath = previousOwnedPath,
+                    previousAvatarPath = previousOwnedAvatarPath,
                     previousAvatarDeleted = previousDeleted,
                     cleanupWarning = cleanupWarning
                 )

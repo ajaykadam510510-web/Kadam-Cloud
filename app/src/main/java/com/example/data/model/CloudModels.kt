@@ -18,7 +18,7 @@ data class UserProfile(
     val id: String,
     val email: String,
     @Json(name = "full_name") val fullName: String = "",
-    @Json(name = "avatar_url") val avatarUrl: String? = null,
+    @Json(name = "avatar_path") val avatarPath: String? = null,
     val plan: String = "Free",
     @Json(name = "storage_quota_bytes") val storageQuotaBytes: Long = 21_474_836_480L, // 20 GB
     @Json(name = "created_at") val createdAt: String = ""

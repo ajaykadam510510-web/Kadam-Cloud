@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.model.StorageBreakdown
 import com.example.ui.components.UserAvatarBadge
 import com.example.ui.theme.KadamBackground
@@ -549,8 +550,12 @@ fun EditAccountScreen(
                         )
                 ) {
                     if (!avatarSignedUrl.isNullOrBlank()) {
+                        val headerContext = LocalContext.current
                         AsyncImage(
-                            model = avatarSignedUrl,
+                            model = ImageRequest.Builder(headerContext)
+                                .data(avatarSignedUrl)
+                                .crossfade(true)
+                                .build(),
                             contentDescription = resolvedName,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

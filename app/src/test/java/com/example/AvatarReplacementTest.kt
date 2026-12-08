@@ -47,12 +47,12 @@ class AvatarReplacementTest {
     )
 
     // ------------------------------------------------------------------------
-    // StoragePathUtils & Ownership / URL Parsing Tests
+    // StoragePathUtils, avatar_path Ownership & Folder Validation Tests
     // ------------------------------------------------------------------------
 
     @Test
     fun extractOwnedStoragePath_handlesRelativeAndPublicAndSignedUrls() {
-        val expected = "$userId/avatar_1796552321393.jpg"
+        val expected = "$userId/avatars/1796730153811-IMG_20260427_184257632_HDR.jpg"
 
         assertEquals(
             expected,
@@ -101,10 +101,50 @@ class AvatarReplacementTest {
     }
 
     @Test
+    fun extractOwnedAvatarFolderPath_acceptsAvatarsFolderAndRejectsLegacyRootPaths() {
+        val canonicalWebAvatar = "$userId/avatars/1796730153811-IMG_20260427_184257632_HDR.jpg"
+        val legacyRootAvatar = "$userId/avatar_1796733788393_d9b9de36.jpg"
+
+        assertEquals(
+            canonicalWebAvatar,
+            StoragePathUtils.extractOwnedAvatarFolderPath(
+                canonicalWebAvatar,
+                userId,
+                supabaseUrl,
+                SupabaseConfig.STORAGE_BUCKET
+            )
+        )
+        assertNull(
+            StoragePathUtils.extractOwnedAvatarFolderPath(
+                legacyRootAvatar,
+                userId,
+                supabaseUrl,
+                SupabaseConfig.STORAGE_BUCKET
+            )
+        )
+        assertNull(
+            StoragePathUtils.extractOwnedAvatarFolderPath(
+                "$userId/avatars/",
+                userId,
+                supabaseUrl,
+                SupabaseConfig.STORAGE_BUCKET
+            )
+        )
+        assertNull(
+            StoragePathUtils.extractOwnedAvatarFolderPath(
+                "$otherUserId/avatars/photo.jpg",
+                userId,
+                supabaseUrl,
+                SupabaseConfig.STORAGE_BUCKET
+            )
+        )
+    }
+
+    @Test
     fun extractOwnedStoragePath_rejectsForeignUserExternalUrlWrongBucketAndTraversal() {
         assertNull(
             StoragePathUtils.extractOwnedStoragePath(
-                "$otherUserId/avatar_999.jpg",
+                "$otherUserId/avatars/999.jpg",
                 userId,
                 supabaseUrl,
                 SupabaseConfig.STORAGE_BUCKET
@@ -112,7 +152,7 @@ class AvatarReplacementTest {
         )
         assertNull(
             StoragePathUtils.extractOwnedStoragePath(
-                "$supabaseUrl/storage/v1/object/public/kadam-cloud-files/$otherUserId/avatar_999.jpg",
+                "$supabaseUrl/storage/v1/object/public/kadam-cloud-files/$otherUserId/avatars/999.jpg",
                 userId,
                 supabaseUrl,
                 SupabaseConfig.STORAGE_BUCKET
@@ -128,7 +168,7 @@ class AvatarReplacementTest {
         )
         assertNull(
             StoragePathUtils.extractOwnedStoragePath(
-                "$supabaseUrl/storage/v1/object/public/other-bucket/$userId/avatar_999.jpg",
+                "$supabaseUrl/storage/v1/object/public/other-bucket/$userId/avatars/999.jpg",
                 userId,
                 supabaseUrl,
                 SupabaseConfig.STORAGE_BUCKET
@@ -136,7 +176,7 @@ class AvatarReplacementTest {
         )
         assertNull(
             StoragePathUtils.extractOwnedStoragePath(
-                "$userId/../$otherUserId/avatar_999.jpg",
+                "$userId/../$otherUserId/avatars/999.jpg",
                 userId,
                 supabaseUrl,
                 SupabaseConfig.STORAGE_BUCKET
@@ -152,20 +192,52 @@ class AvatarReplacementTest {
         )
     }
 
+    @Test
+    fun userProfile_readsOnlyCanonicalAvatarPathAndIgnoresLegacyAvatarUrl() {
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val adapter = moshi.adapter(UserProfile::class.java)
+
+        val bothJson = """
+            {
+              "id": "$userId",
+              "email": "user@kadam.cloud",
+              "full_name": "Ajay Kadam",
+              "avatar_url": "$userId/avatar_1796733788393_d9b9de36.jpg",
+              "avatar_path": "$userId/avatars/1796730153811-IMG_20260427_184257632_HDR.jpg"
+            }
+        """.trimIndent()
+        val parsedBoth = adapter.fromJson(bothJson)!!
+        assertEquals(
+            "$userId/avatars/1796730153811-IMG_20260427_184257632_HDR.jpg",
+            parsedBoth.avatarPath
+        )
+
+        val onlyLegacyUrlJson = """
+            {
+              "id": "$userId",
+              "email": "user@kadam.cloud",
+              "full_name": "Ajay Kadam",
+              "avatar_url": "$userId/avatar_1796733788393_d9b9de36.jpg"
+            }
+        """.trimIndent()
+        val parsedLegacyOnly = adapter.fromJson(onlyLegacyUrlJson)!!
+        assertNull(parsedLegacyOnly.avatarPath)
+    }
+
     // ------------------------------------------------------------------------
     // End-to-End Coordinator + SupabaseApiClient (Mock OkHttp Supabase Server)
     // ------------------------------------------------------------------------
 
     private class FakeSupabaseBackend(
         private val userId: String,
-        initialAvatar: String?,
+        initialAvatarPath: String?,
         private val supabaseUrl: String
     ) {
         private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
         private val profileAdapter = moshi.adapter(UserProfile::class.java)
 
         val storageObjects = linkedMapOf<String, ByteArray>()
-        var currentAvatarUrl: String? = initialAvatar
+        var currentAvatarPath: String? = initialAvatarPath
         val requestLog = mutableListOf<Pair<String, String>>()
 
         var failNextUpload = false
@@ -176,8 +248,8 @@ class AvatarReplacementTest {
         var uploadDelayMs = 0L
 
         init {
-            if (initialAvatar != null && initialAvatar.startsWith("$userId/")) {
-                storageObjects[initialAvatar] = byteArrayOf(1, 2, 3)
+            if (initialAvatarPath != null && initialAvatarPath.startsWith("$userId/")) {
+                storageObjects[initialAvatarPath] = byteArrayOf(1, 2, 3)
             }
         }
 
@@ -201,7 +273,7 @@ class AvatarReplacementTest {
                             id = userId,
                             email = "user@kadam.cloud",
                             fullName = "Ajay Kadam",
-                            avatarUrl = currentAvatarUrl
+                            avatarPath = currentAvatarPath
                         )
                         jsonResponse(req, 200, "[${profileAdapter.toJson(profile)}]")
                     }
@@ -215,17 +287,18 @@ class AvatarReplacementTest {
                         val buf = Buffer()
                         req.body?.writeTo(buf)
                         val bodyMap = moshi.adapter(Map::class.java).fromJson(buf.readUtf8())
-                        val requestedAvatar = bodyMap?.get("avatar_url") as? String
+                        assertFalse("Android must never write avatar_url", bodyMap?.containsKey("avatar_url") == true)
+                        val requestedAvatarPath = bodyMap?.get("avatar_path") as? String
                         if (mismatchPatchUrl) {
                             mismatchPatchUrl = false
                         } else {
-                            currentAvatarUrl = requestedAvatar
+                            currentAvatarPath = requestedAvatarPath
                         }
                         val profile = UserProfile(
                             id = userId,
                             email = "user@kadam.cloud",
                             fullName = "Ajay Kadam",
-                            avatarUrl = currentAvatarUrl
+                            avatarPath = currentAvatarPath
                         )
                         jsonResponse(req, 200, "[${profileAdapter.toJson(profile)}]")
                     }
@@ -236,7 +309,7 @@ class AvatarReplacementTest {
                         jsonResponse(
                             req,
                             200,
-                            """{"signedURL":"/object/sign/${SupabaseConfig.STORAGE_BUCKET}/$objPath?token=signed"}"""
+                            """{"signedURL":"/object/sign/${SupabaseConfig.STORAGE_BUCKET}/$objPath?token=signed_${objPath.hashCode()}"}"""
                         )
                     }
 
@@ -326,12 +399,49 @@ class AvatarReplacementTest {
     }
 
     @Test
-    fun changingProfilePictureTwice_deletesPreviousAndPreservesNewest() = runBlocking {
-        val initialAvatar = "$userId/avatar_1796552321393.jpg"
-        val backend = FakeSupabaseBackend(userId, initialAvatar, supabaseUrl)
+    fun existingWebAvatar_isFetchedAndSignedWithoutUploadingDuplicates() = runBlocking {
+        val webAvatarPath = "$userId/avatars/1796730153811-IMG_20260427_184257632_HDR.jpg"
+        val legacyAndroidPath = "$userId/avatar_1796733788393_d9b9de36.jpg"
+        val backend = FakeSupabaseBackend(userId, webAvatarPath, supabaseUrl).apply {
+            storageObjects[legacyAndroidPath] = byteArrayOf(9, 8, 7)
+        }
+        val api = SupabaseApiClient(
+            client = backend.createClient(),
+            baseUrlProvider = { supabaseUrl },
+            anonKeyProvider = { "test-anon-key" }
+        )
+
+        val profile = api.fetchProfile(accessToken, userId).getOrThrow()!!
+        assertEquals(webAvatarPath, profile.avatarPath)
+
+        val ownedPath = StoragePathUtils.extractOwnedStoragePath(
+            rawValue = profile.avatarPath,
+            authenticatedUserId = userId,
+            supabaseUrl = supabaseUrl,
+            bucket = SupabaseConfig.STORAGE_BUCKET
+        )!!
+        assertEquals(webAvatarPath, ownedPath)
+
+        val signedUrl = api.createSignedUrl(accessToken, ownedPath, 3600).getOrThrow()
+        assertTrue(signedUrl.contains("/storage/v1/object/sign/${SupabaseConfig.STORAGE_BUCKET}/$webAvatarPath"))
+        // No uploads or deletes issued just to read & display the existing Web avatar
+        assertTrue(backend.requestLog.none { (method, p) ->
+            method == "DELETE" || (method == "POST" && !p.startsWith("/storage/v1/object/sign/"))
+        })
+        assertTrue(backend.storageObjects.containsKey(webAvatarPath))
+        assertTrue(backend.storageObjects.containsKey(legacyAndroidPath))
+    }
+
+    @Test
+    fun changingProfilePictureTwice_uploadsToAvatarsFolderDeletesPreviousAndPreservesNewest() = runBlocking {
+        val initialAvatar = "$userId/avatars/1796730153811-IMG_20260427_184257632_HDR.jpg"
+        val legacyRootAvatar = "$userId/avatar_1796733788393_d9b9de36.jpg"
+        val backend = FakeSupabaseBackend(userId, initialAvatar, supabaseUrl).apply {
+            storageObjects[legacyRootAvatar] = byteArrayOf(9, 9, 9)
+        }
         val coordinator = buildCoordinator(backend)
 
-        // First change: initialAvatar -> firstNew
+        // First change: initialAvatar -> firstNew (inside avatars/)
         val firstRes = coordinator.replaceAvatar(
             sessionProvider = { it(session) },
             fileName = "photo1.jpg",
@@ -341,15 +451,19 @@ class AvatarReplacementTest {
         )
         assertTrue(firstRes.isSuccess)
         val first = firstRes.getOrThrow()
-        val firstNewPath = first.profile.avatarUrl!!
+        val firstNewPath = first.profile.avatarPath!!
+        assertTrue(firstNewPath.startsWith("$userId/avatars/"))
+        assertFalse(firstNewPath.startsWith("$userId/avatar_"))
         assertNotEquals(initialAvatar, firstNewPath)
         assertTrue(first.previousAvatarDeleted)
         assertNull(first.cleanupWarning)
         assertFalse(backend.storageObjects.containsKey(initialAvatar))
         assertTrue(backend.storageObjects.containsKey(firstNewPath))
-        assertEquals(firstNewPath, backend.currentAvatarUrl)
+        assertEquals(firstNewPath, backend.currentAvatarPath)
+        // Legacy root avatar is left untouched until user approves deletion
+        assertTrue(backend.storageObjects.containsKey(legacyRootAvatar))
 
-        // Second change: firstNew -> secondNew
+        // Second change: firstNew -> secondNew (inside avatars/)
         val secondRes = coordinator.replaceAvatar(
             sessionProvider = { it(session) },
             fileName = "photo2.png",
@@ -359,20 +473,22 @@ class AvatarReplacementTest {
         )
         assertTrue(secondRes.isSuccess)
         val second = secondRes.getOrThrow()
-        val secondNewPath = second.profile.avatarUrl!!
+        val secondNewPath = second.profile.avatarPath!!
+        assertTrue(secondNewPath.startsWith("$userId/avatars/"))
+        assertFalse(secondNewPath.startsWith("$userId/avatar_"))
         assertNotEquals(firstNewPath, secondNewPath)
         assertTrue(secondNewPath.endsWith(".png"))
         assertTrue(second.previousAvatarDeleted)
         assertNull(second.cleanupWarning)
 
-        // Verify previous active image was deleted and ONLY the newest image remains
-        assertEquals(setOf(secondNewPath), backend.storageObjects.keys)
-        assertEquals(secondNewPath, backend.currentAvatarUrl)
+        // Verify previous active image in avatars/ was deleted and ONLY newest + untouched legacy object remain
+        assertEquals(setOf(secondNewPath, legacyRootAvatar), backend.storageObjects.keys)
+        assertEquals(secondNewPath, backend.currentAvatarPath)
     }
 
     @Test
     fun rapidConcurrentChanges_areSerializedWithZeroOrphansOrRaces() = runBlocking {
-        val initialAvatar = "$userId/avatar_initial.jpg"
+        val initialAvatar = "$userId/avatars/initial.jpg"
         val backend = FakeSupabaseBackend(userId, initialAvatar, supabaseUrl).apply {
             uploadDelayMs = 40L
         }
@@ -403,15 +519,16 @@ class AvatarReplacementTest {
         assertTrue(r1.isSuccess)
         assertTrue(r2.isSuccess)
 
-        val activePath = backend.currentAvatarUrl
+        val activePath = backend.currentAvatarPath
         assertNotNull(activePath)
-        // Exactly ONE object remains in Storage, matching profiles.avatar_url
+        assertTrue(activePath!!.startsWith("$userId/avatars/"))
+        // Exactly ONE object remains in Storage, matching profiles.avatar_path
         assertEquals(setOf(activePath), backend.storageObjects.keys)
     }
 
     @Test
     fun deleteFailure_keepsNewImageActiveAndReturnsCleanupWarning() = runBlocking {
-        val initialAvatar = "$userId/avatar_old.jpg"
+        val initialAvatar = "$userId/avatars/old.jpg"
         val backend = FakeSupabaseBackend(userId, initialAvatar, supabaseUrl).apply {
             deleteFailureCode = 500
         }
@@ -427,9 +544,10 @@ class AvatarReplacementTest {
 
         assertTrue(res.isSuccess)
         val result = res.getOrThrow()
-        val newPath = result.profile.avatarUrl!!
+        val newPath = result.profile.avatarPath!!
+        assertTrue(newPath.startsWith("$userId/avatars/"))
         assertNotEquals(initialAvatar, newPath)
-        assertEquals(newPath, backend.currentAvatarUrl)
+        assertEquals(newPath, backend.currentAvatarPath)
         assertTrue(backend.storageObjects.containsKey(newPath))
         assertFalse(result.previousAvatarDeleted)
         assertNotNull(result.cleanupWarning)
@@ -438,7 +556,7 @@ class AvatarReplacementTest {
 
     @Test
     fun dbPatchFailure_preservesOldAvatarAndCleansUpNewlyUploadedObject() = runBlocking {
-        val initialAvatar = "$userId/avatar_keep_me.jpg"
+        val initialAvatar = "$userId/avatars/keep_me.jpg"
         val backend = FakeSupabaseBackend(userId, initialAvatar, supabaseUrl).apply {
             failNextPatch = true
         }
@@ -453,14 +571,14 @@ class AvatarReplacementTest {
         )
 
         assertTrue(res.isFailure)
-        assertEquals(initialAvatar, backend.currentAvatarUrl)
+        assertEquals(initialAvatar, backend.currentAvatarPath)
         // Old image preserved AND newly uploaded orphan rolled back!
         assertEquals(setOf(initialAvatar), backend.storageObjects.keys)
     }
 
     @Test
     fun dbVerificationMismatch_preservesOldAvatarAndCleansUpNewlyUploadedObject() = runBlocking {
-        val initialAvatar = "$userId/avatar_keep_me.jpg"
+        val initialAvatar = "$userId/avatars/keep_me.jpg"
         val backend = FakeSupabaseBackend(userId, initialAvatar, supabaseUrl).apply {
             mismatchPatchUrl = true
         }
@@ -475,13 +593,13 @@ class AvatarReplacementTest {
         )
 
         assertTrue(res.isFailure)
-        assertEquals(initialAvatar, backend.currentAvatarUrl)
+        assertEquals(initialAvatar, backend.currentAvatarPath)
         assertEquals(setOf(initialAvatar), backend.storageObjects.keys)
     }
 
     @Test
     fun uploadFailure_preservesOldImageAndNeverIssuesDeleteOrPatch() = runBlocking {
-        val initialAvatar = "$userId/avatar_keep_me.jpg"
+        val initialAvatar = "$userId/avatars/keep_me.jpg"
         val backend = FakeSupabaseBackend(userId, initialAvatar, supabaseUrl).apply {
             failNextUpload = true
         }
@@ -496,14 +614,14 @@ class AvatarReplacementTest {
         )
 
         assertTrue(res.isFailure)
-        assertEquals(initialAvatar, backend.currentAvatarUrl)
+        assertEquals(initialAvatar, backend.currentAvatarPath)
         assertEquals(setOf(initialAvatar), backend.storageObjects.keys)
         assertTrue(backend.requestLog.none { it.first == "PATCH" || it.first == "DELETE" })
     }
 
     @Test
     fun foreignUserAvatarInProfile_isNeverDeletedWhenReplacing() = runBlocking {
-        val foreignAvatar = "$otherUserId/avatar_foreign.jpg"
+        val foreignAvatar = "$otherUserId/avatars/foreign.jpg"
         val backend = FakeSupabaseBackend(userId, foreignAvatar, supabaseUrl)
         backend.storageObjects[foreignAvatar] = byteArrayOf(1, 2, 3)
         val coordinator = buildCoordinator(backend)
@@ -518,6 +636,7 @@ class AvatarReplacementTest {
 
         assertTrue(res.isSuccess)
         val result = res.getOrThrow()
+        assertTrue(result.profile.avatarPath!!.startsWith("$userId/avatars/"))
         assertFalse(result.previousAvatarDeleted)
         assertNull(result.cleanupWarning)
         // Foreign user's object untouched and NO DELETE request was sent!
@@ -536,7 +655,7 @@ class AvatarReplacementTest {
             anonKeyProvider = { "test-anon-key" }
         )
 
-        val res = api.deleteOwnedStorageObject(accessToken, userId, "$userId/already_gone.jpg")
+        val res = api.deleteOwnedStorageObject(accessToken, userId, "$userId/avatars/already_gone.jpg")
         assertTrue(res.isSuccess)
         assertFalse(res.getOrThrow())
     }
@@ -560,7 +679,7 @@ class AvatarReplacementTest {
             anonKeyProvider = { "test-anon-key" }
         )
 
-        val res = api.deleteOwnedStorageObject(accessToken, userId, "$otherUserId/secret.jpg")
+        val res = api.deleteOwnedStorageObject(accessToken, userId, "$otherUserId/avatars/secret.jpg")
         assertTrue(res.isFailure)
         assertTrue(res.exceptionOrNull() is SupabaseException)
         assertFalse(networkCalled.get())

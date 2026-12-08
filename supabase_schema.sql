@@ -19,14 +19,18 @@ create table if not exists public.profiles (
 
 alter table public.profiles enable row level security;
 
+drop policy if exists "Users can view own profile" on public.profiles;
 create policy "Users can view own profile"
     on public.profiles for select
     using (auth.uid() = id);
 
+drop policy if exists "Users can update own profile" on public.profiles;
 create policy "Users can update own profile"
     on public.profiles for update
-    using (auth.uid() = id);
+    using (auth.uid() = id)
+    with check (auth.uid() = id);
 
+drop policy if exists "Users can insert own profile" on public.profiles;
 create policy "Users can insert own profile"
     on public.profiles for insert
     with check (auth.uid() = id);
@@ -70,6 +74,7 @@ create table if not exists public.folders (
 create index if not exists idx_folders_user_parent on public.folders(user_id, parent_id);
 alter table public.folders enable row level security;
 
+drop policy if exists "Users manage own folders" on public.folders;
 create policy "Users manage own folders"
     on public.folders for all
     using (auth.uid() = user_id)
@@ -99,6 +104,7 @@ create index if not exists idx_files_user_folder on public.files(user_id, folder
 create index if not exists idx_files_user_category on public.files(user_id, category);
 alter table public.files enable row level security;
 
+drop policy if exists "Users manage own files" on public.files;
 create policy "Users manage own files"
     on public.files for all
     using (auth.uid() = user_id)
@@ -120,6 +126,7 @@ create table if not exists public.shared_links (
 
 alter table public.shared_links enable row level security;
 
+drop policy if exists "Users manage own shared links" on public.shared_links;
 create policy "Users manage own shared links"
     on public.shared_links for all
     using (auth.uid() = user_id)
@@ -136,6 +143,7 @@ create table if not exists public.albums (
 
 alter table public.albums enable row level security;
 
+drop policy if exists "Users manage own albums" on public.albums;
 create policy "Users manage own albums"
     on public.albums for all
     using (auth.uid() = user_id)
@@ -152,6 +160,7 @@ create table if not exists public.album_items (
 
 alter table public.album_items enable row level security;
 
+drop policy if exists "Users manage own album items" on public.album_items;
 create policy "Users manage own album items"
     on public.album_items for all
     using (auth.uid() = user_id)
@@ -168,6 +177,7 @@ create table if not exists public.contacts (
 
 alter table public.contacts enable row level security;
 
+drop policy if exists "Users manage own contacts" on public.contacts;
 create policy "Users manage own contacts"
     on public.contacts for all
     using (auth.uid() = user_id)
@@ -188,6 +198,7 @@ create table if not exists public.sync_configs (
 
 alter table public.sync_configs enable row level security;
 
+drop policy if exists "Users manage own sync configs" on public.sync_configs;
 create policy "Users manage own sync configs"
     on public.sync_configs for all
     using (auth.uid() = user_id)
@@ -198,6 +209,7 @@ insert into storage.buckets (id, name, public)
 values ('kadam-cloud-files', 'kadam-cloud-files', false)
 on conflict (id) do update set public = false;
 
+drop policy if exists "Users can upload to own folder" on storage.objects;
 create policy "Users can upload to own folder"
     on storage.objects for insert
     to authenticated
@@ -206,6 +218,7 @@ create policy "Users can upload to own folder"
         and (storage.foldername(name))[1] = auth.uid()::text
     );
 
+drop policy if exists "Users can read own objects" on storage.objects;
 create policy "Users can read own objects"
     on storage.objects for select
     to authenticated
@@ -214,14 +227,20 @@ create policy "Users can read own objects"
         and (storage.foldername(name))[1] = auth.uid()::text
     );
 
+drop policy if exists "Users can update own objects" on storage.objects;
 create policy "Users can update own objects"
     on storage.objects for update
     to authenticated
     using (
         bucket_id = 'kadam-cloud-files'
         and (storage.foldername(name))[1] = auth.uid()::text
+    )
+    with check (
+        bucket_id = 'kadam-cloud-files'
+        and (storage.foldername(name))[1] = auth.uid()::text
     );
 
+drop policy if exists "Users can delete own objects" on storage.objects;
 create policy "Users can delete own objects"
     on storage.objects for delete
     to authenticated

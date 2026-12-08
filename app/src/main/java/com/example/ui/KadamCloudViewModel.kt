@@ -5,6 +5,8 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import coil.Coil
+import coil.memory.MemoryCache
 import com.example.data.model.AchievementRewards
 import com.example.data.model.AlbumItem
 import com.example.data.model.AuthSession
@@ -181,6 +183,7 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
             var checkedInitialPin = false
             repository.sessionFlow.collectLatest { session ->
                 if (session == null) {
+                    invalidateAvatarImageCache(_uiState.value.avatarSignedUrl)
                     _authState.value = AuthUiState.Unauthenticated
                     _uiState.value = KadamCloudUiState()
                     _isAppLocked.value = false
@@ -332,8 +335,21 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                 ?: filesRes.exceptionOrNull()
 
             val loadedProfile = profileRes.getOrNull()
-            val resolvedAvatar = repository.resolveAvatarSignedUrl(loadedProfile?.avatarUrl)
+            val resolvedAvatar = repository.resolveAvatarSignedUrl(loadedProfile?.avatarPath)
             val recovery = loadedProfile?.id?.let { repository.getOrCreateRecoveryKey(it) } ?: _uiState.value.recoveryKey
+
+            val previousAvatarUrl = _uiState.value.avatarSignedUrl
+            val previousAvatarPath = _uiState.value.profile?.avatarPath
+            val nextAvatarUrl = when {
+                loadedProfile == null -> previousAvatarUrl
+                loadedProfile.avatarPath.isNullOrBlank() -> null
+                resolvedAvatar != null -> resolvedAvatar
+                loadedProfile.avatarPath == previousAvatarPath -> previousAvatarUrl
+                else -> null
+            }
+            if (previousAvatarUrl != null && (nextAvatarUrl != previousAvatarUrl || loadedProfile?.avatarPath != previousAvatarPath)) {
+                invalidateAvatarImageCache(previousAvatarUrl)
+            }
 
             _uiState.update { state ->
                 state.copy(
@@ -345,7 +361,7 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                     albumItems = albumItems ?: state.albumItems,
                     contacts = contacts ?: state.contacts,
                     syncConfigs = syncs ?: state.syncConfigs,
-                    avatarSignedUrl = resolvedAvatar ?: state.avatarSignedUrl,
+                    avatarSignedUrl = nextAvatarUrl,
                     recoveryKey = recovery,
                     isLoading = false,
                     snackbarMessage = firstError?.message ?: state.snackbarMessage
@@ -1656,6 +1672,31 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { repository.setChatLinkPreviews(enabled) }
     }
 
+    fun refreshProfile() {
+        if (_authState.value !is AuthUiState.Authenticated) return
+        viewModelScope.launch {
+            val loadedProfile = repository.fetchProfile().getOrNull() ?: return@launch
+            val resolvedAvatar = repository.resolveAvatarSignedUrl(loadedProfile.avatarPath)
+            val previousUrl = _uiState.value.avatarSignedUrl
+            val previousPath = _uiState.value.profile?.avatarPath
+            val nextUrl = when {
+                loadedProfile.avatarPath.isNullOrBlank() -> null
+                resolvedAvatar != null -> resolvedAvatar
+                loadedProfile.avatarPath == previousPath -> previousUrl
+                else -> null
+            }
+            if (previousUrl != null && (nextUrl != previousUrl || loadedProfile.avatarPath != previousPath)) {
+                invalidateAvatarImageCache(previousUrl)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    profile = loadedProfile,
+                    avatarSignedUrl = nextUrl
+                )
+            }
+        }
+    }
+
     fun uploadProfileAvatar(uri: Uri) {
         val uriKey = uri.toString()
         if (_uiState.value.isUpdatingAvatar && inFlightAvatarUri == uriKey) {
@@ -1668,10 +1709,15 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 repository.uploadProfileAvatar(uri).fold(
                     onSuccess = { res ->
+                        val previousUrl = _uiState.value.avatarSignedUrl
+                        val resolvedNewUrl = res.signedUrl.ifBlank {
+                            repository.resolveAvatarSignedUrl(res.profile.avatarPath).orEmpty()
+                        }
+                        invalidateAvatarImageCache(previousUrl)
                         _uiState.update {
                             it.copy(
                                 profile = res.profile,
-                                avatarSignedUrl = res.signedUrl.ifBlank { it.avatarSignedUrl }
+                                avatarSignedUrl = resolvedNewUrl.ifBlank { null }
                             )
                         }
                         if (!res.cleanupWarning.isNullOrBlank()) {
@@ -1690,6 +1736,16 @@ class KadamCloudViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 _uiState.update { it.copy(isUpdatingAvatar = false) }
             }
+        }
+    }
+
+    private fun invalidateAvatarImageCache(previousUrl: String?) {
+        if (previousUrl.isNullOrBlank()) return
+        runCatching {
+            val loader = Coil.imageLoader(getApplication())
+            loader.memoryCache?.remove(MemoryCache.Key(previousUrl))
+            @Suppress("OPT_IN_USAGE")
+            loader.diskCache?.remove(previousUrl)
         }
     }
 

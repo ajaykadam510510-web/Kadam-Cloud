@@ -438,14 +438,14 @@ class SupabaseApiClient(
     suspend fun updateProfileAvatar(accessToken: String, userId: String, avatarPath: String): Result<UserProfile> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val payload = jsonMapAdapter.toJson(mapOf("avatar_url" to avatarPath))
+                val payload = jsonMapAdapter.toJson(mapOf("avatar_path" to avatarPath))
                 val updated = executePatchReturningList<UserProfile>(
                     accessToken,
                     "profiles?id=eq.${enc(userId)}",
                     payload
                 ).firstOrNull()
                     ?: throw SupabaseException(404, "Profile row not found or avatar update not permitted")
-                if (updated.id != userId || updated.avatarUrl != avatarPath) {
+                if (updated.id != userId || updated.avatarPath != avatarPath) {
                     throw SupabaseException(500, "Profile avatar update verification failed")
                 }
                 updated

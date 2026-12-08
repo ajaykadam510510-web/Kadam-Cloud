@@ -270,24 +270,17 @@ class KadamCloudRepository(
 
     suspend fun resolveAvatarSignedUrl(avatarPath: String?): String? {
         if (avatarPath.isNullOrBlank()) return null
-        val trimmed = avatarPath.trim()
-        val isHttp = trimmed.startsWith("http://") || trimmed.startsWith("https://")
-        if (isHttp && trimmed.contains("/storage/v1/object/sign/") && trimmed.contains("token=")) {
-            return trimmed
-        }
-        val bucketPath = StoragePathUtils.extractBucketObjectPath(
-            rawValue = trimmed,
-            supabaseUrl = supabaseUrlProvider().trim().trimEnd('/'),
-            bucket = SupabaseConfig.STORAGE_BUCKET
-        )
-        if (bucketPath != null) {
-            return withValidSession { session ->
-                api.createSignedUrl(session.accessToken, bucketPath, 3600)
-            }.getOrNull()
-        }
-        if (isHttp) return trimmed
+        val baseUrl = supabaseUrlProvider().trim().trimEnd('/')
         return withValidSession { session ->
-            api.createSignedUrl(session.accessToken, trimmed, 3600)
+            val ownedPath = StoragePathUtils.extractOwnedStoragePath(
+                rawValue = avatarPath,
+                authenticatedUserId = session.userId,
+                supabaseUrl = baseUrl,
+                bucket = SupabaseConfig.STORAGE_BUCKET
+            ) ?: return@withValidSession Result.failure(
+                SupabaseException(403, "Avatar path does not belong to authenticated user")
+            )
+            api.createSignedUrl(session.accessToken, ownedPath, 3600)
         }.getOrNull()
     }
 

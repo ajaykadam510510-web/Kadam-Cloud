@@ -339,6 +339,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 vm.checkCameraUploadsOnResume()
+                vm.refreshProfile()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -480,6 +481,11 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
     }
 
     if (activeMenuDestination != null) {
+        LaunchedEffect(activeMenuDestination) {
+            if (activeMenuDestination == MenuDestination.PROFILE || activeMenuDestination == MenuDestination.EDIT_PROFILE) {
+                vm.refreshProfile()
+            }
+        }
         var isMenuOverlayOpen by remember(activeMenuDestination) { mutableStateOf(false) }
         val showMenuSubBottomBar = activeMenuDestination in setOf(
             MenuDestination.SHARED_ITEMS,
