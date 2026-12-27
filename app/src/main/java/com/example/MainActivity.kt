@@ -25,15 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -57,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,6 +59,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.composables.icons.lucide.R as LucideR
 import com.example.R
 import com.example.data.model.CloudFile
 import com.example.data.model.CloudFolder
@@ -682,7 +675,7 @@ private fun KadamCloudMainShell(vm: KadamCloudViewModel) {
                             .testTag("main_fab_add")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Add,
+                            painter = painterResource(LucideR.drawable.lucide_ic_plus),
                             contentDescription = "Upload or create",
                             modifier = Modifier.size(28.dp)
                         )
@@ -1217,7 +1210,7 @@ private fun KadamBottomNavigationBar(
                 onClick = { onSelectTab(0) },
                 icon = {
                     Icon(
-                        imageVector = if (selectedTab == 0) Icons.Filled.Home else Icons.Outlined.Home,
+                        painter = painterResource(LucideR.drawable.lucide_ic_house),
                         contentDescription = stringResource(R.string.nav_home)
                     )
                 },
@@ -1236,7 +1229,7 @@ private fun KadamBottomNavigationBar(
                 onClick = { onSelectTab(1) },
                 icon = {
                     Icon(
-                        imageVector = if (selectedTab == 1) Icons.Filled.Folder else Icons.Outlined.Folder,
+                        painter = painterResource(LucideR.drawable.lucide_ic_folder),
                         contentDescription = stringResource(R.string.nav_drive)
                     )
                 },
@@ -1255,7 +1248,7 @@ private fun KadamBottomNavigationBar(
                 onClick = { onSelectTab(2) },
                 icon = {
                     Icon(
-                        imageVector = if (selectedTab == 2) Icons.Filled.Image else Icons.Outlined.Image,
+                        painter = painterResource(LucideR.drawable.lucide_ic_image),
                         contentDescription = stringResource(R.string.nav_media)
                     )
                 },
@@ -1274,7 +1267,7 @@ private fun KadamBottomNavigationBar(
                 onClick = { onSelectTab(3) },
                 icon = {
                     Icon(
-                        imageVector = Icons.Rounded.Menu,
+                        painter = painterResource(LucideR.drawable.lucide_ic_menu),
                         contentDescription = stringResource(R.string.nav_menu)
                     )
                 },
