@@ -30,7 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class FileDeletionTest {
 
     private val userId = "b6a3d7f5-4dc7-4134-afcd-45d3de9857e5"
