@@ -49,13 +49,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.composables.icons.lucide.R as LucideR
 import com.example.R
 import com.example.data.model.StorageBreakdown
 import com.example.ui.KadamCloudUiState
@@ -125,7 +126,7 @@ fun MenuScreen(
                     modifier = Modifier.testTag("menu_notifications_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Notifications,
+                        painter = painterResource(LucideR.drawable.lucide_ic_bell),
                         contentDescription = "Notifications",
                         tint = KadamTextPrimary
                     )
@@ -166,7 +167,7 @@ fun MenuScreen(
                     )
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    painter = painterResource(LucideR.drawable.lucide_ic_chevron_right),
                     contentDescription = "Account profile",
                     tint = KadamTextSecondary
                 )
@@ -182,7 +183,7 @@ fun MenuScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Shield,
+                    painter = painterResource(LucideR.drawable.lucide_ic_shield_check),
                     contentDescription = null,
                     tint = KadamTextPrimary,
                     modifier = Modifier.size(26.dp)
@@ -223,72 +224,72 @@ fun MenuScreen(
         // Core Menu Rows matching screenshots 6 & 7
         item {
             MenuRow(
-                icon = Icons.Outlined.Storage,
+                iconRes = LucideR.drawable.lucide_ic_database,
                 title = "Storage",
                 subtitle = "${FormatUtils.formatBytes(storageBreakdown.totalUsedBytes)} / ${FormatUtils.formatBytes(storageBreakdown.quotaBytes)}",
                 onClick = { onNavigate(MenuDestination.STORAGE) },
                 tag = "menu_storage"
             )
             MenuRow(
-                icon = Icons.Outlined.Contacts,
+                iconRes = LucideR.drawable.lucide_ic_users,
                 title = "Contacts",
                 subtitle = if (uiState.contacts.isNotEmpty()) "${uiState.contacts.size} contacts" else null,
                 onClick = { onNavigate(MenuDestination.CONTACTS) },
                 tag = "menu_contacts"
             )
             MenuRow(
-                icon = Icons.Outlined.ChatBubbleOutline,
+                iconRes = LucideR.drawable.lucide_ic_message_circle,
                 title = "Chats",
                 onClick = { onNavigate(MenuDestination.CHATS) },
                 tag = "menu_chats"
             )
             MenuRow(
-                icon = Icons.Outlined.RocketLaunch,
+                iconRes = LucideR.drawable.lucide_ic_trophy,
                 title = "Achievements",
                 onClick = { onNavigate(MenuDestination.ACHIEVEMENTS) },
                 tag = "menu_achievements"
             )
             MenuRow(
-                icon = Icons.Outlined.FolderShared,
+                iconRes = LucideR.drawable.lucide_ic_folder_sync,
                 title = "Shared items",
                 subtitle = if (uiState.sharedLinks.isNotEmpty()) "${uiState.sharedLinks.size} active links" else null,
                 onClick = { onNavigate(MenuDestination.SHARED_ITEMS) },
                 tag = "menu_shared"
             )
             MenuRow(
-                icon = Icons.Outlined.FavoriteBorder,
+                iconRes = LucideR.drawable.lucide_ic_heart,
                 title = "Favourites",
                 onClick = { onNavigate(MenuDestination.FAVOURITES) },
                 tag = "menu_favourites"
             )
             MenuRow(
-                icon = Icons.Outlined.Devices,
+                iconRes = LucideR.drawable.lucide_ic_monitor_smartphone,
                 title = "Device centre",
                 onClick = { onNavigate(MenuDestination.DEVICE_CENTRE) },
                 tag = "menu_device_centre"
             )
             MenuRow(
-                icon = Icons.Outlined.SwapVerticalCircle,
+                iconRes = LucideR.drawable.lucide_ic_arrow_up_down,
                 title = "Transfers",
                 subtitle = if (activeTransfersCount > 0) "$activeTransfersCount active" else null,
                 onClick = { onNavigate(MenuDestination.TRANSFERS) },
                 tag = "menu_transfers"
             )
             MenuRow(
-                icon = Icons.Outlined.CloudOff,
+                iconRes = LucideR.drawable.lucide_ic_cloud_off,
                 title = "Offline files",
                 onClick = { onNavigate(MenuDestination.OFFLINE_FILES) },
                 tag = "menu_offline"
             )
             MenuRow(
-                icon = Icons.Outlined.Delete,
+                iconRes = LucideR.drawable.lucide_ic_trash_2,
                 title = "Rubbish bin",
                 subtitle = FormatUtils.formatBytes(storageBreakdown.trashBytes),
                 onClick = { onNavigate(MenuDestination.RUBBISH_BIN) },
                 tag = "menu_rubbish_bin"
             )
             MenuRow(
-                icon = Icons.Outlined.Settings,
+                iconRes = LucideR.drawable.lucide_ic_settings,
                 title = "Settings",
                 onClick = { onNavigate(MenuDestination.SETTINGS) },
                 tag = "menu_settings"
@@ -312,28 +313,28 @@ fun MenuScreen(
                     color = KadamTextSecondary
                 )
                 Icon(
-                    imageVector = if (suiteExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    painter = painterResource(if (suiteExpanded) LucideR.drawable.lucide_ic_chevron_up else LucideR.drawable.lucide_ic_chevron_down),
                     contentDescription = "Toggle Kadam Cloud suite",
                     tint = KadamTextSecondary
                 )
             }
             if (suiteExpanded) {
                 MenuRow(
-                    icon = Icons.Outlined.Link,
+                    iconRes = LucideR.drawable.lucide_ic_link,
                     title = "Kadam Share Links",
                     subtitle = "Create expiring signed links for private files",
                     onClick = { onNavigate(MenuDestination.SHARED_ITEMS) },
                     tag = "suite_share_links"
                 )
                 MenuRow(
-                    icon = Icons.Outlined.DocumentScanner,
+                    iconRes = LucideR.drawable.lucide_ic_scan_line,
                     title = "Kadam Doc Scanner",
                     subtitle = "Capture & upload documents directly to Drive",
                     onClick = onScanDocClick,
                     tag = "suite_doc_scanner"
                 )
                 MenuRow(
-                    icon = Icons.Outlined.Storage,
+                    iconRes = LucideR.drawable.lucide_ic_hard_drive,
                     title = "Storage Cleaner",
                     subtitle = "Review rubbish bin and clear preview cache",
                     onClick = { onNavigate(MenuDestination.RUBBISH_BIN) },
@@ -374,7 +375,7 @@ fun MenuScreen(
 
 @Composable
 private fun MenuRow(
-    icon: ImageVector,
+    iconRes: Int,
     title: String,
     subtitle: String? = null,
     onClick: () -> Unit,
@@ -389,7 +390,7 @@ private fun MenuRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = icon,
+            painter = painterResource(iconRes),
             contentDescription = title,
             tint = KadamTextPrimary,
             modifier = Modifier.size(25.dp)
@@ -414,7 +415,7 @@ private fun MenuRow(
             }
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            painter = painterResource(LucideR.drawable.lucide_ic_chevron_right),
             contentDescription = null,
             tint = KadamTextSecondary
         )
