@@ -415,7 +415,7 @@ private fun MenuRow(
             }
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            painter = painterResource(LucideR.drawable.lucide_ic_chevron_right),
             contentDescription = null,
             tint = KadamTextSecondary
         )
