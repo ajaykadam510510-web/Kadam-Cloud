@@ -2,29 +2,29 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Kadam Cloud Dark Palette matching reference screenshots
-val KadamBackground = Color(0xFF121212)
-val KadamSurface = Color(0xFF1C1C1E)
-val KadamSurfaceCard = Color(0xFF222224)
-val KadamSurfaceElevated = Color(0xFF2A2A2D)
-val KadamBottomBarBg = Color(0xFF141416)
+// Kadam Cloud palette aligned with the Web design tokens.
+val KadamBackground = Color(0xFF111315)
+val KadamSurface = Color(0xFF1D2024)
+val KadamSurfaceCard = Color(0xFF25292E)
+val KadamSurfaceElevated = Color(0xFF2C3137)
+val KadamBottomBarBg = Color(0xFF17191C)
 
-val KadamRed = Color(0xFFE51937)
-val KadamRedDark = Color(0xFFB7122B)
+val KadamRed = Color(0xFFD91B23)
+val KadamRedDark = Color(0xFFB9151C)
 val KadamFolderGold = Color(0xFFF4B400)
-val KadamStorageGreen = Color(0xFF1FAF52)
-val KadamLinkBlue = Color(0xFF4A9EFF)
+val KadamStorageGreen = Color(0xFF19C89A)
+val KadamLinkBlue = Color(0xFF1D63ED)
 
 val KadamWarningContainer = Color(0xFF7A4608)
-val KadamWarningAmber = Color(0xFFFFB300)
+val KadamWarningAmber = Color(0xFFF59E0B)
 
-val KadamTextPrimary = Color(0xFFFFFFFF)
-val KadamTextSecondary = Color(0xFF9E9E9E)
-val KadamTextMuted = Color(0xFF757575)
-val KadamDivider = Color(0xFF2C2C2E)
+val KadamTextPrimary = Color(0xFFF1F3F5)
+val KadamTextSecondary = Color(0xFFB1BAC5)
+val KadamTextMuted = Color(0xFF87919D)
+val KadamDivider = Color(0xFF343A42)
 
 val KadamWhiteAction = Color(0xFFFFFFFF)
-val KadamOnWhiteAction = Color(0xFF121212)
+val KadamOnWhiteAction = Color(0xFF111315)
 
 // File type badge colors
 val FileBadgePdf = Color(0xFFE53935)
